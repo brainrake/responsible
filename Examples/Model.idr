@@ -4,9 +4,19 @@ import Language.Reflection
 
 %language ElabReflection
 
-Time : Type
 
-Id : Type -> Type
+data Id t = 
+    MkId String
+
+
+Row : Type -> Type
+Row t = 
+    (Id t, t)
+
+
+Time : Type
+Time = Int
+    
 
 
 record User where
@@ -45,21 +55,38 @@ record Tag where
     tag : String
 
 
--- %runElab derive "User" [Generic, Meta, Eq, Ord, DecEq, Show, Db ]
--- %runElab derive "Profile" [Generic, Meta, Eq, Ord, DecEq, Show ]
--- %runElab derive "Article" [Generic, Meta, Eq, Ord, DecEq, Show, Db ]
--- %runElab derive "Comment" [Generic, Meta, Eq, Ord, DecEq, Show, Db ]
--- %runElab derive "Favorite" [Generic, Meta, Eq, Ord, DecEq, Show, Db ]
--- %runElab derive "Tag" [Generic, Meta, Eq, Ord, DecEq, Show, Db ]
+-- %runElab derive "User" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson]
+-- %runElab derive "Profile" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson ]
+-- %runElab derive "Article" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson ]
+-- %runElab derive "Comment" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson ]
+-- %runElab derive "Favorite" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson ]
+-- %runElab derive "Tag" [Generic, Meta, Eq, Ord, DecEq, Show, ToJson, FromJson ]
 
 
-interface Db t where
-    get : Id t -> Db t
-    create : t -> Db t 
-    update : Id t -> t -> Db t
-    delete : Id t -> Db ()
+interface Db item a where
+    get : Id item -> Db item a -> Maybe item
+    insert : Row item -> Db item a -> Db item a
+    update : Id item -> (Maybe item -> Maybe item) -> Db item a -> Db item a
+    remove : Id item -> Db item a -> Db item a
 
 
-db : List String
-db =
-    [ "users", "articles", "comments" ]
+Db item (List (Row item)) where
+    get id xs =
+        map snd $ head $ filter (\(id_, item) => id == id_) $ xs
+    insert (id, item) xs =
+        (id, item) :: remove id xs
+    update id f xs =
+        case f $ get id of
+            Just item =>
+                insert (id, item) xs
+            Nothing => 
+                remove id xs
+    remove id xs =
+        filter (fst . (/= id)) xs
+
+
+users : List (Row User)
+users = [
+    (MkId "1", MkUser (MkId "1") "admin@a.aa" "" "admin" "" "" )
+    , (MkId "2", MkUser (MkId "2") "tester@a.aa" "" "tester" "" "" )
+]

@@ -18,7 +18,7 @@ Encode Token where
 
 export
 genToken : String -> String -> Token
-genToken privateKey username =
+genToken secretKey username =
     --TODO
     MkToken username
 

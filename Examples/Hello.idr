@@ -3,16 +3,16 @@ module Examples.Hello
 import Http
 
 
-hello : Has [ Context Request, Log ] e => Api e
+hello : Has [Log, Context Request ] e => Api e
 hello = do
     r <- getRequest
-    -- -- crash:
-    --logStr "Hello, Console!"
-    --logStr "Headers: "
-    --log r.headers
-    header ("test", "test") $ do
+    -- crash:
+    -- logStr "Hello, Console!"
+    -- logStr "Headers: "
+    -- log r.headers
+    header ("test", "test") $
         pure $ ok $ "Hello, Http! " ++ r.path
- 
+
 
 greet : String -> Api e
 greet name =
@@ -26,23 +26,23 @@ admin api = do
     api
 
 
-api : Has 
+api : Has
     [ Context Request
     , State Route String
     , Exception NoRoute
     , Log
     ] e => Api e
 api = with Control.App.Http.Route.get do
-    concat 
+    concat
         [ routes "hello"
             [ get hello
-            , route "post-here" $ 
+            , route "post-here" $
                 post hello
             , param $ \name =>
                 get $ greet name
             ]
-        , route "admin" $ authorized $ admin $ 
-            pure $ ok "da Truf"
+        , route "admin" $ authorized $ admin $
+            pure $ ok "only admin can see this"
         ]
 
 

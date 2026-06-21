@@ -44,7 +44,7 @@ created val =
 
 export
 noContent : Response
-noContent = 
+noContent =
     MkResponse 204 [] ""
 
 
@@ -56,38 +56,38 @@ badRequest val =
 
 export
 unauthorized : Response
-unauthorized = 
-    MkResponse 401 [] ""
+unauthorized =
+    MkResponse 401 [] "Unauthorized"
 
 
 export
 forbidden : Response
-forbidden = 
-    MkResponse 403 [] ""
+forbidden =
+    MkResponse 403 [] "Forbidden"
 
 
 export
 notFound : Response
-notFound = 
-    MkResponse 404 [] ""
+notFound =
+    MkResponse 404 [] "Not Found"
 
 
 export
 methodNotAllowed : Response
 methodNotAllowed =
-    MkResponse 405 [] ""
+    MkResponse 405 [] "Method Not Allowed"
 
 
 export
 serverError : Response
-serverError = 
-    MkResponse 500 [] ""
+serverError =
+    MkResponse 500 [] "Server Error"
 
 
 export
 badGateway : Response
-badGateway = 
-    MkResponse 502 [] ""
+badGateway =
+    MkResponse 502 [] "Bad Gateway"
 
 
 export

@@ -7,44 +7,38 @@ import Data.Http.Jwt
 
 
 public export
-Query : Type
-Query = 
-    List (String, List String)
-
-
-public export
 record Request where
     constructor MkRequest
     method : Method
     path : String
-    query : Query
+    query : String
     headers : Headers
     body : String
 
 
-parseRequestStartLine : Parser (Method, String)
-parseRequestStartLine =
-    (,) <$> parseMethod <*> takeWhile (/= ' ') <* spaces1 <* string "HTTP/1." <* (char '0' <|> char '1') <* string "\r\n"
+export
+Show Request where
+    show r = "Request: " ++ show r.method ++ " " ++ r.path
+
+
+parsePathQuery: Parser (String, String)
+parsePathQuery =
+    (,) <$> takeWhile1 (\c => c /= '?' && c /= ' ') <*> option "" (char '?' *> takeWhile (/= ' '))
+
+
+parseRequestLine : Parser (Method, String, String)
+parseRequestLine =
+    (,) <$> parseMethod <*>parsePathQuery <* spaces1 <* string "HTTP/1." <* (char '0' <|> char '1') <* string "\r\n"
 
 
 public export
 parseRequest : Parser Request
 parseRequest =
-    (\(m, p) => \h => \b => MkRequest m p [] h b)
-        <$> parseRequestStartLine <*> parseHeaders <*> takeWhile (\_ => True) <* eos
+    (\(m, p, q) => \h => \b => MkRequest m p q h b)
+        <$> parseRequestLine <*> parseHeaders <* string "\r\n" <*> takeWhile (\_ => True) <* eos
 
 
 public export
-decodeRequest : String -> Maybe Request
+decodeRequest : String -> Either String Request
 decodeRequest str =
-    case parse parseRequest str of
-        Right (ok, _) =>
-            Just ok
-        Left err =>
-            Nothing
-
-
-public export
-setRequestHeader : Header -> Request -> Request
-setRequestHeader header =
-    { headers $= setHeader header }
+    fst <$> parse parseRequest str
