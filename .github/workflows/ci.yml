@@ -16,35 +16,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install Chez Scheme
-        run: sudo apt-get update && sudo apt-get install -y chezscheme libgmp-dev
-      - uses: actions/cache@v6
-        id: idris
-        with:
-          path: ~/.idris2
-          key: idris2-0.8.0-ubuntu-24.04-${{ runner.arch }}
-      - uses: actions/checkout@v7
-        if: steps.idris.outputs.cache-hit != 'true'
-        with:
-          repository: idris-lang/Idris2
-          ref: v0.8.0
-          path: .idris2-src
-          persist-credentials: false
-      - name: Install Idris 2
-        if: steps.idris.outputs.cache-hit != 'true'
-        working-directory: .idris2-src
-        run: |
-          make bootstrap SCHEME=chezscheme
-          make install SCHEME=chezscheme
-      - name: Add Idris 2 to PATH
-        run: echo "$HOME/.idris2/bin" >> "$GITHUB_PATH"
-      - name: Run tests
-        run: ./test.sh
-      - name: Generate API docs
-        run: idris2 --mkdoc responsible.ipkg
+      - uses: cachix/install-nix-action@v31
+      - name: Build, test and generate API docs
+        run: nix build -L
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: build/docs
+          path: result/docs
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

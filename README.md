@@ -6,7 +6,9 @@ Describe an HTTP API once in Idris 2. Use the same contract for server handlers,
 
 ## Quick start
 
-Requires Idris 2 (tested with 0.8.0), `contrib` and `network`.
+On x86_64 Linux, `nix build -L` builds the library, runs the tests and generates `result/docs`.
+
+Without Nix, use Idris 2 (tested with 0.8.0), `contrib` and `network`.
 
 ```sh
 ./test.sh   # Run the in-memory tests
