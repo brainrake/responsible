@@ -94,6 +94,63 @@ publish token draft =
 - Base paths are prepended literally. Use a base without a trailing slash, request paths beginning with `/`, `urlEncode` for individual dynamic segments and `withQuery` for query pairs. `withHeader` returns a new client without changing the original.
 - Native transport: plain HTTP/1.x over IPv4, UTF-8 text, one request per connection. Incoming headers are limited to 64 KiB and bodies to 8 MiB. No TLS, chunked encoding, redirects or socket timeouts. Use it with trusted local development services, not for internet credentials.
 
+### One contract, two implementations
+
+Import `Http` and `Control.App.Http.Derive` and enable `%language ElabReflection`. Put the shared API in its own module. A small example:
+
+```idris
+module Notes
+
+import Http
+import Control.App.Http.Derive
+%language ElabReflection
+
+public export
+notes : API
+notes = group "notes"
+    [ GET "lookupNote" (nat "id") (optional (jsonOutput String 200))
+    , authenticated [POST "writeNote" (jsonInput String) (jsonOutput String 201)] ]
+
+%runElab deriveAPI "Notes" `{notes}
+```
+
+`deriveAPI` creates a `NotesClient` record and `connectNotes : Client -> NotesClient`. With `client = connectNotes transport`, `client.lookupNote 42` returns `ClientResult (Maybe String)`. A declared 404 is `Right Nothing`, not a transport failure. Use `url (named notes "lookupNote") 42` for a link, or `openAPI "Notes" "1.0" notes` for the OpenAPI 3.1 JSON document.
+
+On the server, supply your own principal type and dependencies. Put the implementations in the same namespace as `bindAPI`:
+
+```idris
+module NotesServer
+
+import Http
+import Control.App.Http.Derive
+import Notes
+%language ElabReflection
+
+Principal : Type
+Principal = String
+
+0 Needs : List Error -> Type
+Needs e = Context Request e
+
+%runElab declareHandlers `{notes} `{Principal} `{Needs}
+
+lookupNote n = pure (if n == 1 then Just "first" else Nothing)
+
+writeNote text = pure (context Principal ++ ": " ++ text)
+
+api : Has [Context Request, State Route String, Exception NoRoute] e => Maybe Principal -> Api e
+api viewer = serve viewer (%runElab bindAPI `{notes})
+```
+
+- The application authenticates the request and passes a verified `Just principal` or `Nothing`. `authenticated` makes the server require a principal and introduces `Context Principal` only for those handlers. Clients supply credentials through `withHeader`.
+- `group` adds literal segments; `under` inherits any input, including captures. `</>` combines inputs into tuples, dropping literal segments: `s "articles" </> str "slug"` takes only the slug. `imap` maps a tuple to a record and back. `blank` takes no arguments.
+- Each operation has a globally unique name, also used as the generated field, handler name and OpenAPI `operationId`. The client is flat even when paths are nested. Derivation rejects duplicate names, structurally duplicate routes, multiple bodies and ambiguous response codes.
+- Reflection generates names and glue, not HTTP behavior. For explicit bindings, import `Control.App.Http.Contract`, use `call transport (named notes "lookupNote") 42` and pass a list of `Bind` values to `serve`. You can also omit `declareHandlers` and write handler signatures yourself.
+- `textOutput 200` returns a plain-text `String`. For shorter paths, Conduit defines `fromString : String -> Input Skip` with `fromString = s` privately in its API module, so `GET "hello" "hello" (textOutput 200)` works without affecting clients.
+- `jsonInput`, `jsonOutput` and `wrappedOutput` use `HasSchema`. `wrappedOutput ArticleInfo "article" 200` keeps the HTTP envelope while returning an `ArticleInfo` directly to callers. `bodyJSON` and `jsonAt` still accept explicit schemas. OpenAPI describes declared operations and framework responses, not arbitrary business errors thrown by handlers.
+
+Unqualified names work when unambiguous. See [ContractTests.idr](ContractTests.idr) for the complete small example and compile-time checks.
+
 ### Inferred inputs
 
 When the surrounding type tells Idris what to parse, use `path` for captures and `queryFields` for a derived query record:

@@ -1,7 +1,7 @@
 module ContractTests
 
 import Http
-import Control.App.Http.Contract
+import Control.App.Http.Derive
 import Control.App.Http.Test
 import Data.Http.DeriveJSON
 import Data.Http.DeriveQuery
@@ -42,20 +42,52 @@ spec = group "notes"
     , authenticated [POST "writeNote" (jsonInput String) (jsonOutput String 201)]
     ]
 
+%runElab deriveAPI "Notes" `{spec}
+
 Principal : Type
 Principal = String
 
 0 Needs : List Error -> Type
 Needs e = Context Request e
 
+namespace Server
+    %runElab declareHandlers `{spec} `{Principal} `{Needs}
+
+    searchNotes (Find term) = pure term
+
+    lookupNote n = pure (if n == 1 then Just "first" else Nothing)
+
+    writeNote text = pure (context Principal ++ ": " ++ text)
+
+    export
+    runAPI : Has [Context Request, State Route String, Exception NoRoute] e => Maybe String -> Api e
+    runAPI viewer = serve viewer (%runElab bindAPI `{spec})
+
 failing "Can't find an implementation for Context"
     leak : Needs e => Handler Principal e (named ContractTests.spec "searchNotes")
     leak (Find term) = pure (context Principal ++ term)
 
 
+namespace Incomplete
+    failing "Missing handler: searchNotes"
+        incomplete : List (Bound String Init)
+        incomplete = %runElab bindAPI `{spec}
+
+failing "Mismatch between"
+    badClient : NotesClient -> ClientResult (Maybe String)
+    badClient client = client.lookupNote True
+
+duplicate : API
+duplicate = GET "first" (s "same") (emptyAt 204) ++ GET "second" (s "same") (emptyAt 204)
+
+failing "Duplicate route"
+    %runElab deriveAPI "Duplicate" `{ContractTests.duplicate}
+
 export
 contractTests : IO ()
 contractTests = do
+    let client = localClient (\req => perform req (runAPI (Just "alice")))
+    let notes = connectNotes client
     runTests
         [ check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
@@ -67,4 +99,19 @@ contractTests = do
                 (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))
         , do let response = (textOutput 202).encode "hello"
              check "text status and body" (202, "hello") (response.code, response.body)
+        , do Right text <- notes.searchNotes (Find "A + B & café") | Left err => check "search" "success" (show err)
+             check "single required query field round trip" "A + B & café" text
+        , do Right r <- request client Get "/notes/search" | Left err => check "missing query" "success" (show err)
+             check "missing required query field" 400 r.code
+        , do Right r <- request client Get "/notes/search?term=x&term=y" | Left err => check "repeated query" "success" (show err)
+             check "repeated required query field" 400 r.code
+        , do Right note <- notes.lookupNote 1 | Left err => check "lookup" "success" (show err)
+             check "typed response" (Just "first") note
+        , do Right note <- call client (named spec "lookupNote") 2
+                | Left err => check "optional" "success" (show err)
+             check "declared 404 is a value" Nothing note
+        , do Right text <- notes.writeNote "hello" | Left err => check "write" "success" (show err)
+             check "protected handler receives scoped principal" "alice: hello" text
+        , do Right r <- request client Post "/notes" | Left err => check "media" "success" (show err)
+             check "contract enforces JSON content type" 415 r.code
         ]
