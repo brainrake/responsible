@@ -94,6 +94,17 @@ publish token draft =
 - Base paths are prepended literally. Use a base without a trailing slash, request paths beginning with `/`, `urlEncode` for individual dynamic segments and `withQuery` for query pairs. `withHeader` returns a new client without changing the original.
 - Native transport: plain HTTP/1.x over IPv4, UTF-8 text, one request per connection. Incoming headers are limited to 64 KiB and bodies to 8 MiB. No TLS, chunked encoding, redirects or socket timeouts. Use it with trusted local development services, not for internet credentials.
 
+### Inferred inputs
+
+When the surrounding type tells Idris what to parse, use `path` for captures and `queryFields` for a derived query record:
+
+```idris
+commentPath : Input (Arg (String, Nat))
+commentPath = path "slug" </> s "comments" </> path "id"
+```
+
+In an inline route the contract _defines_ the types for the handler and client, so specify them there. `str "slug"` and `nat "id"` are short for `pathParam String "slug"` and `pathParam Nat "id"`. Use `pathParam` for other types.
+
 ### Routing and tests
 
 Routes are tried in declaration order. Put literals such as `feed` before a catch-all `param`. A failed match restores the path for the next branch. A known path with no matching method returns 405 and an `Allow` header; an unknown path returns 404.

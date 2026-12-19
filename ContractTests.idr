@@ -1,6 +1,7 @@
 module ContractTests
 
 import Http
+import Data.Http.Endpoints
 import Control.App.Http.Test
 import Data.Http.DeriveJSON
 
@@ -16,10 +17,21 @@ record SchemaOnly where
 failing "Unknown default field"
     %runElab deriveJSONWith [DefaultFor "typo" `(Nothing)] `{SchemaOnly}
 
+commentPath : Input (Arg (String, Nat))
+commentPath = path "slug" </> s "comments" </> path "id"
+
 export
 contractTests : IO ()
 contractTests = do
     runTests
         [ check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
+        , check "inferred captures render by type" ["hello world", "comments", "42"]
+                (commentPath.write ("hello world", 42)).segments
+        , check "inferred captures parse by type" (Right (("hello world", 42), []))
+                (commentPath.read ["hello world", "42"] (requestFromTarget Get "/" [] ""))
+        , check "inferred captures reject invalid numbers" (Left "Invalid path parameter: id")
+                (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))
+        , do let response = (textOutput 202).encode "hello"
+             check "text status and body" (202, "hello") (response.code, response.body)
         ]
