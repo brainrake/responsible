@@ -105,6 +105,29 @@ commentPath = path "slug" </> s "comments" </> path "id"
 
 In an inline route the contract _defines_ the types for the handler and client, so specify them there. `str "slug"` and `nat "id"` are short for `pathParam String "slug"` and `pathParam Nat "id"`. Use `pathParam` for other types.
 
+### Query records
+
+With `import Data.Http.DeriveQuery` and `%language ElabReflection`, derive the input from the record instead of writing both sides of an `imap`:
+
+```idris
+public export
+record Search where
+    constructor Find
+    term : String
+    tag : Maybe String
+    limit : Nat
+
+%runElab deriveQueryWith [("limit", `(20))] `{Search}
+
+public export
+searchAPI : API
+searchAPI = GET "search" (s "search" </> query Search) (textOutput 200)
+```
+
+`query Search` is short for `queryRecord Search`. When the record type is known, `queryFields` needs no argument.
+
+`Find "Idris" Nothing 5` produces `/search?term=Idris&limit=5`. Plain fields are required, `Maybe` fields can be omitted, and defaults apply only to missing fields. Repeated or malformed values return 400. OpenAPI includes required flags and defaults. Use `deriveQuery` without defaults, or share defaults across records with `for_`.
+
 ### Routing and tests
 
 Routes are tried in declaration order. Put literals such as `feed` before a catch-all `param`. A failed match restores the path for the next branch. A known path with no matching method returns 405 and an `Allow` header; an unknown path returns 404.

@@ -19,6 +19,7 @@ modules =
     Data.Http.ContractInput,
     Data.Http.DeriveRecord,
     Data.Http.DeriveJSON,
+    Data.Http.DeriveQuery,
     Data.Http.Schema,
     Data.Http.Endpoints,
     Data.Http.Cors,

@@ -4,6 +4,7 @@ import Http
 import Data.Http.Endpoints
 import Control.App.Http.Test
 import Data.Http.DeriveJSON
+import Data.Http.DeriveQuery
 
 %language ElabReflection
 
@@ -16,6 +17,19 @@ record SchemaOnly where
 
 failing "Unknown default field"
     %runElab deriveJSONWith [DefaultFor "typo" `(Nothing)] `{SchemaOnly}
+
+public export
+record Search where
+    constructor Find
+    term : String
+
+%runElab deriveQuery `{Search}
+
+failing "Unknown default field"
+    %runElab deriveQueryWith [("typo", `(42))] `{Search}
+
+failing "Optional query field cannot have a default"
+    %runElab deriveQueryWith [("label", `("test"))] `{SchemaOnly}
 
 commentPath : Input (Arg (String, Nat))
 commentPath = path "slug" </> s "comments" </> path "id"
