@@ -1,44 +1,48 @@
-# `responsible`
-`responsible` is an Idris2 HTTP RESTful API server.
+# Responsible
 
-This is experimental code. Don't use it for anything important.
+Describe an HTTP API once in Idris 2. Use the same contract for server handlers, a typed client, URLs and OpenAPI 3.1.
 
+[API reference](https://brainrake.github.io/responsible/) · Build locally with `idris2 --mkdoc responsible.ipkg`.
 
-### Motivating example
+## Quick start
 
+On x86_64 Linux, `nix build -L` builds the library, runs the tests and generates `result/docs`.
+
+Without Nix, use Idris 2 (tested with 0.8.0), `contrib` and `network`.
+
+```sh
+./test.sh   # Run the in-memory tests
+./run.sh    # Build and start Hello
 ```
+
+Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port printed by the server. [Hello](Examples/Hello.idr) shows how to write routes without reflection.
+
+## Shared contract
+
+```idris
+module Notes
+
 import Http
+import Control.App.Http.Derive
+%language ElabReflection
 
-main : IO ()
-main = with Control.App.Http.Route.get do
-    run $ devServer "127.0.0.1:8000" $
-        routes "hello" 
-            [ get $ pure $ ok "Hello, Http!"
-            , param $ \name => 
-                get $ pure $ ok $ "Hello, " ++ name ++ "!"
-            ]         
+public export
+notes : API
+notes = group "notes"
+    [ GET "lookupNote" (nat "id") (optional (jsonOutput String 200)) ]
+
+%runElab deriveAPI "Notes" `{notes}
 ```
 
-See more [Examples](Examples/).
+`(connectNotes client).lookupNote 42` calls `GET /notes/42` and returns `ClientResult (Maybe String)`. A 404 becomes `Right Nothing`. See [ContractTests.idr](ContractTests.idr) for the matching server and `openAPI "Notes" "1.0" notes` for the API document.
 
-### Build and Run Example
+## Conduit
 
-Prerequisites: `idris2`
+[Models](Examples/ConduitModel.idr) · [Contract](Examples/ConduitAPI.idr) · [Handlers](Examples/Conduit.idr) · [Client tests](Examples/ConduitTests.idr)
 
-```
-./run.sh
-```
-
-
-### Current State
-
-If you try to use `putStrLn` in some places, it crashes [like this](https://github.com/idris-lang/Idris2/issues/1974).
-
-On the chez backend, when handling a lot of requests, the server gets stuck on reading from the socket until the client times out and closes it, and the server gets a socket read error. Repro:
-
-```
-ab -n 10000 -c 1000  'http://localhost:8000/hello/asd'
+```sh
+idris2 -p contrib -p network -o conduit Examples/Conduit.idr
+./build/exec/conduit
 ```
 
-
-On node, it requires [prim__fork support](https://github.com/idris-lang/Idris2/pull/1238).
+**Experimental.** The native server handles one request at a time over plain HTTP. Both examples use demo authentication. Use throwaway data only.

@@ -7,6 +7,7 @@ import Data.Http.Encode
 import Control.App
 
 
+||| A demo token, not a verified identity.
 public export
 data Token = 
     MkToken String
@@ -16,6 +17,7 @@ Encode Token where
     encode _ = "FAKE"
 
 
+||| Wrap a username without signing it; for demos only.
 export
 genToken : String -> String -> Token
 genToken privateKey username =
@@ -23,6 +25,7 @@ genToken privateKey username =
     MkToken username
 
 
+||| Demo stub that accepts any string without verifying a JWT.
 export
 parseJwt : String -> Maybe Token
 parseJwt str =

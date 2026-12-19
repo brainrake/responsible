@@ -2,14 +2,29 @@ package responsible
 version = 1.0.0
 executable = hello
 main = Examples.Hello
-modules = 
+modules =
     Control.App.Context,
     Control.App.Http.Api,
     Control.App.Http.Auth,
+    Control.App.Http.Client,
+    Control.App.Http.Contract,
+    Control.App.Http.Derive,
     Control.App.Http.Error,
+    Control.App.Http.Input,
     Control.App.Http.Route,
     Control.App.Http.Server,
+    Control.App.Http.Test,
+    Control.App.Http.Wire,
     Control.App.Log,
+    Data.Http.Codec,
+    Data.Http.Contract,
+    Data.Http.ContractInput,
+    Data.Http.DeriveRecord,
+    Data.Http.DeriveJSON,
+    Data.Http.DeriveQuery,
+    Data.Http.Schema,
+    Data.Http.Endpoints,
+    Data.Http.OpenAPI,
     Data.Http.Cors,
     Data.Http.Encode,
     Data.Http.Header,

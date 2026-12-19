@@ -3,6 +3,7 @@ module Data.Http.Method
 import Data.String.Parser
 
 
+||| An HTTP method, preserving unknown names as `Other`.
 public export
 data Method
     = Get
@@ -34,6 +35,7 @@ Eq Method where
     x == y = show x == show y
 
 
+||| Recognize standard uppercase method names.
 export
 methodFromString : String -> Method
 methodFromString str =
@@ -51,6 +53,7 @@ methodFromString str =
 
 
 
+||| Parse an alphanumeric method and its following whitespace.
 export
 parseMethod : Parser Method
 parseMethod =

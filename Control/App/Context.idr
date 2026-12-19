@@ -1,34 +1,29 @@
 module Control.App.Context
 
-import Data.IORef
 import Control.App
 
-
+-- Resolve a scoped value by type, never by constructing evidence from a bare t.
+||| A value of type `t` available in the current scope.
 export
-data Context : (t : Type) -> List Error -> Type where
-    MkContext : IORef t -> Context t e 
+data Context : (t : Type) -> List Error -> Type where [search t, noHints]
+    MkContext : t -> Context t e
 
-
+||| Keep a scoped value available when adding an effect.
 %hint export
 mapContext : Context t e -> Context t (eff :: e)
-mapContext (MkContext s) = MkContext s
+mapContext (MkContext val) = MkContext val
 
+||| Read a scoped value directly by type.
+export
+context : (t : Type) -> Context t e => t
+context t @{MkContext val} = val
 
+||| Read a scoped value as an `App` action.
 export
 getContext : (t : Type) -> Context t e => App {l} e t
-getContext t @{MkContext r} =
-    MkApp $ 
-        prim_app_bind (toPrimApp $ readIORef r) $ \val =>
-            MkAppRes (Right val)
+getContext t = pure (context t)
 
-
+||| Supply a value for the duration of an action.
 export
-newContext : t -> (p: Context t e => App {l} e a) -> App {l} e a
-newContext val prog =
-    MkApp $
-        prim_app_bind (toPrimApp $ newIORef val) $ \ref =>
-            let 
-                c = MkContext ref
-                MkApp res = prog @{c}
-            in
-                res
+newContext : t -> (p : Context t e => App {l} e a) -> App {l} e a
+newContext val prog = prog @{MkContext val}
