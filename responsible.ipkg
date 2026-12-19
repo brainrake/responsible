@@ -9,6 +9,7 @@ modules =
     Control.App.Http.Error,
     Control.App.Http.Route,
     Control.App.Http.Server,
+    Control.App.Http.Wire,
     Control.App.Log,
     Data.Http.Cors,
     Data.Http.Encode,

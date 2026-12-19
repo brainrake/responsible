@@ -32,13 +32,10 @@ Prerequisites: `idris2`
 
 ### Current State
 
-If you try to use `putStrLn` in some places, it crashes [like this](https://github.com/idris-lang/Idris2/issues/1974).
-
-On the chez backend, when handling a lot of requests, the server gets stuck on reading from the socket until the client times out and closes it, and the server gets a socket read error. Repro:
+The native development server handles one request at a time. It reads a body according to `Content-Length` rather than waiting for EOF. It does not implement keep-alive or concurrent request handling. The earlier Chez load issue has not been re-tested at high concurrency:
 
 ```
 ab -n 10000 -c 1000  'http://localhost:8000/hello/asd'
 ```
-
 
 On node, it requires [prim__fork support](https://github.com/idris-lang/Idris2/pull/1238).
