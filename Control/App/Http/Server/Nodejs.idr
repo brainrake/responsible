@@ -17,18 +17,17 @@ import Nodejs.Http.Server
 import Nodejs.Http.IncomingMessage as M
 
 
-listener : 
+listener :
     (forall e. Has [ Context Request, State Route String, PrimIO ] e =>
     Api (NoRoute :: e)) -> IncomingMessage -> ServerResponse -> IO ()
 listener api req res = do
-    m <- M.method req 
+    m <- M.method req
     u <- M.url req
     h <- M.headers req
     d <- M.read req
     let request = requestFromTarget (methodFromString m) u h d
     response <- Control.App.run (router request api)
-    let contentLength = strLength response.body
-    let fullResponse = setResponseHeader ("Content-Length", show contentLength) response
+    let fullResponse = prepareResponse response
     putStrLn $ show request.method ++ " " ++ request.path ++ " " ++ show response.code
     writeHead res fullResponse.code fullResponse.headers
     end res fullResponse.body
@@ -36,19 +35,19 @@ listener api req res = do
 
 
 export
-nodeServer :  
+nodeServer :
     NetworkAddress  ->
     (forall e. Has [Context Request, State Route String, PrimIO ] e => Api (NoRoute :: e)) ->
     IO ()
 nodeServer (host, port) api = do
     server <- createServer
-    onListening server $ do 
+    onListening server $ do
         log $ "Listening on http://" ++ show host ++ ":" ++ show port ++ "/"
-    onRequest server $ 
+    onRequest server $
         listener api
     onError server $ \_ => do
-        putStrLn "error" 
+        putStrLn "error"
         log "error"
-    onClose server $ do 
+    onClose server $ do
         log "close"
     listen server port (show host)
