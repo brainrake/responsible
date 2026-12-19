@@ -64,7 +64,7 @@ Fields are required by default; `Maybe a` allows `null`. Use `deriveJSONWith` to
     for_ [`{Profile}, `{ArticleInfo}, `{ArticlePage}] deriveJSON
 ```
 
-`Wrapped` adds the named object envelope. `DefaultFor` supplies a typed default when a field is missing and documents it in the schema. `OmitNothing` makes the outer `Maybe` mean absence rather than `null`: an edit field of type `Maybe (Maybe String)` can be omitted, cleared or set.
+`Wrapped` adds the named object envelope. `DefaultFor` supplies a typed default when a field is missing and documents it in the schema. `OmitNothing` makes the outer `Maybe` mean absence rather than `null`: an edit field of type `Maybe (Maybe String)` can be omitted, cleared or set. See [ConduitModel.idr](Examples/ConduitModel.idr).
 
 - `jsonBody` accepts `application/json` and `application/*+json` with optional parameters. Unsupported or missing media types return 415. Invalid JSON or fields return 400 before the handler runs. `textBody` passes through the raw body.
 - `field` requires a key. `optionalField` distinguishes a missing key from an explicit `null` when decoding `Maybe (Maybe a)`. Arrays report the failing index. JSON numbers use `Double`; use strings for identifiers outside the safe integer range.
@@ -181,9 +181,9 @@ searchAPI : API
 searchAPI = GET "search" (s "search" </> query Search) (textOutput 200)
 ```
 
-`query Search` is short for `queryRecord Search`. When the record type is known, `queryFields` needs no argument.
+`query Search` is short for `queryRecord Search`. When the record type is known, `queryFields` needs no argument. For example, Conduit's `imap` infers `Pagination` from its `PageBy` constructor.
 
-`Find "Idris" Nothing 5` produces `/search?term=Idris&limit=5`. Plain fields are required, `Maybe` fields can be omitted, and defaults apply only to missing fields. Repeated or malformed values return 400. OpenAPI includes required flags and defaults. Use `deriveQuery` without defaults, or share defaults across records with `for_`.
+`Find "Idris" Nothing 5` produces `/search?term=Idris&limit=5`. Plain fields are required, `Maybe` fields can be omitted, and defaults apply only to missing fields. Repeated or malformed values return 400. OpenAPI includes required flags and defaults. Use `deriveQuery` without defaults, or share defaults across records with `for_` as in [ConduitModel.idr](Examples/ConduitModel.idr).
 
 ### Routing and tests
 
