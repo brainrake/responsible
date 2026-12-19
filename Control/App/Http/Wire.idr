@@ -6,8 +6,10 @@ import Data.Maybe
 import Data.String
 import Data.String.Parser
 import Data.Http.Header
+import Data.Http.Method
 import Data.Http.NetworkAddress
 import Data.Http.Request
+import Data.Http.Response
 import Network.FFI
 
 
@@ -78,6 +80,30 @@ requestFrame text = do
     (MkRequest method path query hs _, _) <- parse parseRequest text
     len <- contentLength hs
     pure (Just (fromMaybe 0 len), MkRequest method path query hs)
+
+
+responseHead : Parser (Int, Headers)
+responseHead = do
+    _ <- string "HTTP/1."
+    _ <- char '0' <|> char '1'
+    _ <- char ' '
+    status <- takeWhile1 isDigit
+    _ <- char ' '
+    _ <- takeWhile fieldChar
+    _ <- string "\r\n"
+    hs <- parseHeaders
+    _ <- string "\r\n"
+    eos
+    pure (if length status == 3 then cast status else 0, hs)
+
+responseFrame : Method -> String -> Either String (Frame Response)
+responseFrame method text = do
+    ((code, hs), _) <- parse responseHead text
+    when (code < 200 || code > 599) $ Left "Invalid or unsupported HTTP status"
+    len <- contentLength hs
+    when (code == 204 && isJust len) $ Left "Content-Length on 204 response"
+    let empty = method == Head || code == 204 || code == 304
+    pure (if empty then Just 0 else len, MkResponse code hs)
 
 
 -- Resume at most three bytes before the new data to catch split CRLFCRLF.
@@ -166,3 +192,26 @@ receive sock frame = do
 export
 receiveRequest : Socket -> IO (Either String Request)
 receiveRequest sock = receive sock requestFrame
+
+
+export
+exchange : NetworkAddress -> Method -> String -> Headers -> String -> IO (Either String Response)
+exchange (addr@(IPv4Addr _ _ _ _), port) method target hs body = do
+    Right sock <- socket AF_INET Stream 0
+        | Left err => pure $ Left ("Socket creation failed: " ++ show err)
+    result <- run sock
+    close sock
+    pure result
+  where
+    run : Socket -> IO (Either String Response)
+    run sock = do
+        0 <- connect sock addr port
+            | err => pure $ Left ("Connect failed: " ++ show err)
+        let headers = [("Host", show addr ++ ":" ++ show port),
+                       ("Content-Length", show (stringByteLength body)),
+                       ("Connection", "close")] ++ hs
+        Right () <- sendAll sock (show method ++ " " ++ target ++ " HTTP/1.1\r\n" ++
+                                  encodeHeaders headers ++ "\r\n" ++ body)
+            | Left err => pure (Left err)
+        receive sock (responseFrame method)
+exchange _ _ _ _ _ = pure $ Left "Only IPv4 addresses are supported"

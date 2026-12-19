@@ -17,6 +17,7 @@ import public Data.Http.Jwt
 import public Data.Http.NetworkAddress
 import public Control.App.Http.Error
 import public Control.App.Http.Api
+import public Control.App.Http.Client
 import public Control.App.Http.Route
 import public Control.App.Http.Input
 import public Control.App.Http.Auth

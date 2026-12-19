@@ -35,6 +35,7 @@ main = do
     let body = decodeRequest "POST /posts HTTP/1.1\r\nX-Empty:\r\nContent-Length: 7\r\n\r\n\r\nhello"
     let json = ok (JObject [("msg", JString "hello")])
     let numbers = \s => perform (requestFromTarget Post "/numbers" [("content-type", "Application/JSON; charset=utf-8")] s) api
+    let client = localClient (\req => perform req api)
     runTests
         [ check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
         , check "group and decode query values"
@@ -83,6 +84,19 @@ main = do
              check "missing required query" 400 r.code
         , do r <- perform (requestFromTarget Post "/text" [("x-count", "2")] "hi") api
              check "typed header and text body" "2hi" r.body
+        , check "client query encoding" "/search?tag=a%2Bb%20%26%20%C3%A9&tag=%2F"
+                (withQuery "/search"
+                    [ ("tag", "a+b & é")
+                    , ("tag", "/")
+                    ])
+        , do result <- sendJSON client Post "/numbers" (the (List Nat) [1,2])
+             check "client JSON round trip" (Just (the (List Nat) [1,2])) (either (const Nothing) Just (result >>= expectJSON))
+        , do result <- the (ClientResult String) (getJSON client "/missing")
+             check "client preserves HTTP failures" (the Int 404) (case result of Left (UnexpectedStatus r) => r.code; _ => 0)
+        , do result <- the (ClientResult String) (getJSON client "/")
+             check "client reports invalid JSON" True (case result of Left (InvalidJSON _) => True; _ => False)
+        , do result <- request (withHeader ("Content-Length", "1") client) Get "/"
+             check "transport owns Content-Length" True (case result of Left (InvalidRequest _) => True; _ => False)
         , do r <- perform (requestFromTarget Get "/" [] "") $ newContext "reader" $ do
                  label <- getContext String
                  pure (ok label)
