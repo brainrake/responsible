@@ -1,8 +1,7 @@
-name: API docs
+name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -11,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    name: Tests and API docs
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -36,8 +36,12 @@ jobs:
         run: |
           make bootstrap SCHEME=chezscheme
           make install SCHEME=chezscheme
+      - name: Add Idris 2 to PATH
+        run: echo "$HOME/.idris2/bin" >> "$GITHUB_PATH"
+      - name: Run tests
+        run: ./test.sh
       - name: Generate API docs
-        run: ~/.idris2/bin/idris2 --mkdoc responsible.ipkg
+        run: idris2 --mkdoc responsible.ipkg
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build/docs
