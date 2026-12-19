@@ -4,6 +4,7 @@ import Http
 import Control.App.Http.Test
 import Language.JSON
 import ContractTests
+import Examples.ConduitTests
 
 failing "Can't find an implementation for Context"
     fabricate : Nat -> Nat
@@ -107,6 +108,7 @@ main = do
              check "direct context access by type" "reader/context" r.body
         ]
     contractTests
+    conduitTests
   where
     mapError : Either DecodeError (List Nat) -> Either String (List Nat)
     mapError (Left err) = Left (show err)

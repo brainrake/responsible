@@ -215,7 +215,7 @@ idris2 -p contrib -p network -o conduit Examples/Conduit.idr
 
 [Conduit](Examples/Conduit.idr) serves a RealWorld-style API at `http://127.0.0.1:8000/api`. Send `Content-Type: application/json` with JSON bodies. Register via `POST /api/users` with `{"user":{"username":"alice","email":"alice@example.test","password":"demo-only"}}`. Use the returned `user.token` as `Authorization: Token <token>` on subsequent requests.
 
-Publish via `POST /api/articles` with `{"article":{"title":"Hello Idris","description":"Intro","body":"First post","tagList":["idris"]}}`. Use `article.slug` for edits, comments and favorites. List articles with `?tag=idris&limit=10&offset=0`.
+Publish via `POST /api/articles` with `{"article":{"title":"Hello Idris","description":"Intro","body":"First post","tagList":["idris"]}}`. Use `article.slug` for edits, comments and favorites. List articles with `?tag=idris&limit=10&offset=0`. See [the in-memory walkthrough](Examples/ConduitTests.idr) for profiles, follows, feeds and ownership checks.
 
 [Examples/ConduitAPI.idr](Examples/ConduitAPI.idr) is the single source of paths, methods, authentication requirements, inputs and success responses. [Examples/ConduitModel.idr](Examples/ConduitModel.idr) holds the typed requests and public response records. The flat client returns `UserInfo`, `Profile`, `ArticleInfo`, `ArticlePage`, `CommentInfo` and typed lists, not JSON trees. The contract already includes `/api`.
 
@@ -225,6 +225,13 @@ articleAuthor client slug = do
     Right article <- (connectConduit client).article slug
         | Left err => pure (Left err)
     pure (Right article.author.username)
+```
+
+The default `./test.sh` uses the in-memory client. To run the same workflow over HTTP, start a **fresh** Conduit server as above, then in another terminal run the following with its printed port. This creates test users and creates, modifies and deletes test content.
+
+```sh
+idris2 -p contrib -p network -o conduit-tests Examples/ConduitTests.idr
+./build/exec/conduit-tests 8000
 ```
 
 **Local demo only:** use throwaway data. Authentication uses predictable demo tokens and in-memory password comparisons, not production credentials or JWT verification. The store assumes the sequential dev server and resets on restart.
