@@ -1,7 +1,7 @@
 module ContractTests
 
 import Http
-import Data.Http.Endpoints
+import Control.App.Http.Contract
 import Control.App.Http.Test
 import Data.Http.DeriveJSON
 import Data.Http.DeriveQuery
@@ -41,6 +41,17 @@ spec = group "notes"
     , GET "lookupNote" (nat "id") (optional (jsonOutput String 200))
     , authenticated [POST "writeNote" (jsonInput String) (jsonOutput String 201)]
     ]
+
+Principal : Type
+Principal = String
+
+0 Needs : List Error -> Type
+Needs e = Context Request e
+
+failing "Can't find an implementation for Context"
+    leak : Needs e => Handler Principal e (named ContractTests.spec "searchNotes")
+    leak (Find term) = pure (context Principal ++ term)
+
 
 export
 contractTests : IO ()

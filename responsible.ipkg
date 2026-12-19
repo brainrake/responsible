@@ -7,6 +7,7 @@ modules =
     Control.App.Http.Api,
     Control.App.Http.Auth,
     Control.App.Http.Client,
+    Control.App.Http.Contract,
     Control.App.Http.Error,
     Control.App.Http.Input,
     Control.App.Http.Route,
