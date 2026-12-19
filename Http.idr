@@ -11,6 +11,7 @@ import public Data.Http.Header
 import public Data.Http.Cors
 import public Data.Http.Request
 import public Data.Http.Codec
+import public Data.Http.Schema
 import public Data.Http.Encode
 import public Data.Http.Response
 import public Data.Http.Jwt
