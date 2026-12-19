@@ -30,6 +30,12 @@ Prerequisites: `idris2`
 ```
 
 
+### Routing and tests
+
+Routes are tried in declaration order. Put literals such as `feed` before a catch-all `param`. A failed match restores the path for the next branch. A known path with no matching method returns 405 and an `Allow` header; an unknown path returns 404.
+
+Run `./test.sh` from the repository root with Idris 2 (tested with 0.8.0). The tests run in memory without a listening socket. See [Tests.idr](Tests.idr) for examples of `perform`, `check` and `runTests` from `Control.App.Http.Test`. A failed check exits nonzero.
+
 ### Current State
 
 The native development server handles one request at a time. It reads a body according to `Content-Length` rather than waiting for EOF. It does not implement keep-alive or concurrent request handling. The earlier Chez load issue has not been re-tested at high concurrency:
