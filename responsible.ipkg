@@ -22,6 +22,7 @@ modules =
     Data.Http.DeriveQuery,
     Data.Http.Schema,
     Data.Http.Endpoints,
+    Data.Http.OpenAPI,
     Data.Http.Cors,
     Data.Http.Encode,
     Data.Http.Header,

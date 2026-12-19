@@ -34,6 +34,14 @@ failing "Optional query field cannot have a default"
 commentPath : Input (Arg (String, Nat))
 commentPath = path "slug" </> s "comments" </> path "id"
 
+public export
+spec : API
+spec = group "notes"
+    [ GET "searchNotes" (s "search" </> query Search) (textOutput 200)
+    , GET "lookupNote" (nat "id") (optional (jsonOutput String 200))
+    , authenticated [POST "writeNote" (jsonInput String) (jsonOutput String 201)]
+    ]
+
 export
 contractTests : IO ()
 contractTests = do
