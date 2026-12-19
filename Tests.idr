@@ -11,6 +11,11 @@ failing "Can't find an implementation for Context"
 api : Has [Context Request, State Route String, Exception NoRoute] e => Api e
 api = with Control.App.Http.Route.get do
     concat [ get (pure $ ok "root")
+           , route "numbers" $ post $ jsonBody (List Nat) $ \ns => pure (ok (toJSON ns))
+           , route "echo" $ capture String $ \s => get (pure (ok s))
+           , route "flag" $ get $ query "on" $ \b => pure (ok (show (the Bool b)))
+           , route "text" $ post $ requireHeader "X-Count" $ \n => textBody $ \s =>
+                pure (ok (show (the Nat n) ++ s))
            , route "post" (pure $ ok "singular")
            , route "posts" $ post (pure $ created "new")
            , route "posts" $ get (pure $ ok "list")
@@ -29,6 +34,7 @@ main = do
     let req = decodeRequest "GET /posts?tag=a+b&empty=&tag=%C3%A9%26&flag HTTP/1.1\r\nHost: localhost\r\n\r\n"
     let body = decodeRequest "POST /posts HTTP/1.1\r\nX-Empty:\r\nContent-Length: 7\r\n\r\n\r\nhello"
     let json = ok (JObject [("msg", JString "hello")])
+    let numbers = \s => perform (requestFromTarget Post "/numbers" [("content-type", "Application/JSON; charset=utf-8")] s) api
     runTests
         [ check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
         , check "group and decode query values"
@@ -57,6 +63,26 @@ main = do
         , check "JSON media type" (Just "application/json") (lookupHeader "content-type" json.headers)
         , check "UTF-8 response length" "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain; charset=utf-8\r\n\r\né" (encodeResponse (ok "é"))
         , check "204 has no length or body" "HTTP/1.1 204 No Content\r\n\r\n" (encodeResponse noContent)
+        , do r <- numbers "[1,2]"
+             check "typed JSON round trip" (Right [1,2]) (mapError (decodeJSON r.body))
+        , do r <- numbers "[1,-2]"
+             check "invalid array element" 400 r.code
+        , do r <- numbers "[1.2]"
+             check "reject fractional natural" 400 r.code
+        , do r <- numbers "["
+             check "reject malformed JSON" 400 r.code
+        , do r <- sendRequest Post "/numbers"
+             check "missing JSON media type" 415 r.code
+        , do r <- sendRequest Get "/echo/a+b%2Fc"
+             check "decode capture after splitting" "a+b/c" r.body
+        , do r <- sendRequest Get "/flag?on=true"
+             check "typed query" "True" r.body
+        , do r <- sendRequest Get "/flag?on=false&on=true"
+             check "reject repeated scalar query" 400 r.code
+        , do r <- sendRequest Get "/flag"
+             check "missing required query" 400 r.code
+        , do r <- perform (requestFromTarget Post "/text" [("x-count", "2")] "hi") api
+             check "typed header and text body" "2hi" r.body
         , do r <- perform (requestFromTarget Get "/" [] "") $ newContext "reader" $ do
                  label <- getContext String
                  pure (ok label)
@@ -66,6 +92,9 @@ main = do
              check "direct context access by type" "reader/context" r.body
         ]
   where
+    mapError : Either DecodeError (List Nat) -> Either String (List Nat)
+    mapError (Left err) = Left (show err)
+    mapError (Right xs) = Right xs
     bodyOf : Request -> String
     bodyOf r = r.body
     headersOf : Request -> Headers

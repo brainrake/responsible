@@ -29,6 +29,13 @@ Prerequisites: `idris2`
 ./run.sh
 ```
 
+### Typed inputs and JSON
+
+`import Http` exposes `FromParam`, `FromJSON` and `ToJSON`. Use the existing `Language.JSON` representation for JSON responses (`ok (toJSON value)`). A plain `ok "hello"` remains a text response. No extra packages are required.
+
+- `jsonBody` accepts `application/json` and `application/*+json` with optional parameters. Unsupported or missing media types return 415. Invalid JSON or fields return 400 before the handler runs. `textBody` passes through the raw body.
+- `field` requires a key. `optionalField` distinguishes a missing key from an explicit `null` when decoding `Maybe (Maybe a)`. Arrays report the failing index. JSON numbers use `Double`; use strings for identifiers outside the safe integer range.
+- `capture Nat` parses a decoded path segment; a mismatch tries the next route. `query`, `optionalQuery`, `queryDefault` and `requireHeader` infer their types from handlers. Invalid or repeated scalar query values return 400; use `Request.query` for multi-value inputs.
 - `newContext` supplies an immutable, scoped value. Read it directly with `context Request` or as an `App` action with `getContext Request`. Use an explicit store for shared mutable state.
 
 ### Routing and tests
