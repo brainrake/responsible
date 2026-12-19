@@ -8,6 +8,7 @@ import Data.List
 
 -- Build the same product for the inputs and the tuple pattern. Only imap's
 -- two total conversions are generated; parsing and rendering stay in Input.
+||| Derive query parameters with typed defaults for named fields.
 export
 deriveQueryWith : List (String, TTImp) -> Name -> Elab ()
 deriveQueryWith defaults source = do
@@ -38,6 +39,7 @@ deriveQueryWith defaults source = do
     pairField : (TTImp, TTImp) -> (TTImp, TTImp) -> (TTImp, TTImp)
     pairField (l, x) (r, y) = (app `(pair) [l, r], app `(MkPair) [x, y])
 
+||| Derive query parameters from record fields, treating `Maybe` as optional.
 export
 deriveQuery : Name -> Elab ()
 deriveQuery = deriveQueryWith []

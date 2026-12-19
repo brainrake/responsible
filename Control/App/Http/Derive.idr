@@ -46,6 +46,7 @@ operations source = do
     sameRoute : Endpoint -> Endpoint -> Bool
     sameRoute x y = x.verb == y.verb && mapMaybe path x.input.parts == mapMaybe path y.input.parts
 
+||| Validate a contract and generate a flat client record and connector.
 export
 deriveAPI : String -> Name -> Elab ()
 deriveAPI label source = do
@@ -63,8 +64,7 @@ deriveAPI label source = do
              IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]]
 
 
--- Optional: declare the handler signatures before their ordinary definitions.
--- Dependencies belong to the server, not the shared API or generated client.
+||| Declare handler signatures using the server's principal and effect requirements.
 export
 declareHandlers : Name -> Name -> Name -> Elab ()
 declareHandlers source principal needs = do
@@ -76,7 +76,7 @@ declareHandlers source principal needs = do
         pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
     declare claims
 
--- Run in the handlers' namespace, so no server dependencies enter the contract.
+||| Bind each operation to its named handler in the current namespace.
 export
 bindAPI : Name -> Elab (List (Bound principal e))
 bindAPI source = do

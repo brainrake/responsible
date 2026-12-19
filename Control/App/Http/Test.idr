@@ -8,13 +8,14 @@ import Data.Http.Request
 import Data.Http.Response
 import System
 
--- Exercise the real router and middleware without binding a socket.
+||| Run a request through the router and middleware without a socket.
 export
 perform : Request ->
           (Has [Context Request, State Route String] Init => Api (NoRoute :: Init)) ->
           IO Response
 perform req api = Control.App.run (router req api)
 
+||| Compare expected and actual values and print the test result.
 export
 check : (Eq a, Show a) => String -> a -> a -> IO Bool
 check name expected actual = do
@@ -24,6 +25,7 @@ check name expected actual = do
         else putStrLn ("FAIL " ++ name ++ ": expected " ++ show expected ++ ", got " ++ show actual)
     pure passed
 
+||| Run all checks and exit with failure if any check fails.
 export
 runTests : List (IO Bool) -> IO ()
 runTests tests = do

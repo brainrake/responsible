@@ -8,12 +8,14 @@ import Data.Http.Header
 import Data.Http.Jwt
 
 
+||| Decoded query keys with all their values in request order.
 public export
 Query : Type
 Query =
     List (String, List String)
 
 
+||| An HTTP request with an encoded path and a decoded query.
 public export
 record Request where
     constructor MkRequest
@@ -76,7 +78,7 @@ decodeComponent form = pack . decode
     decode (c :: rest) = c :: decode rest
 
 
--- Decode after matching a single segment so escaped slashes stay inside it.
+||| Percent-decode one path segment without treating plus as space.
 export
 decodeSegment : String -> String
 decodeSegment = decodeComponent False . unpack
@@ -99,6 +101,7 @@ parseQuery raw =
         insertValue (decodeComponent True key) (decodeComponent True (drop 1 value)) acc
 
 
+||| Split a request target into its path and decoded query parameters.
 export
 requestFromTarget : Method -> String -> Headers -> String -> Request
 requestFromTarget method target headers body =
@@ -111,6 +114,7 @@ parseRequestStartLine =
     (,) <$> parseMethod <*> takeWhile (/= ' ') <* spaces1 <* string "HTTP/1." <* (char '0' <|> char '1') <* string "\r\n"
 
 
+||| Parse a complete HTTP/1.x request including its body.
 public export
 parseRequest : Parser Request
 parseRequest =
@@ -119,6 +123,7 @@ parseRequest =
         <*> takeWhile (\_ => True) <* eos
 
 
+||| Return `Nothing` if the request text cannot be parsed.
 public export
 decodeRequest : String -> Maybe Request
 decodeRequest str =
@@ -129,6 +134,7 @@ decodeRequest str =
             Nothing
 
 
+||| Set or replace a request header by name.
 public export
 setRequestHeader : Header -> Request -> Request
 setRequestHeader header =

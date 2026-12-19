@@ -4,6 +4,7 @@ import Control.App
 import Data.Http.Response
 
 
+||| An HTTP response raised as an application error.
 public export
 data HttpError = 
     MkHttpError Response
@@ -14,6 +15,7 @@ throwHttpError response =
     throw (MkHttpError response)
 
 
+||| Raise a 502 Bad Gateway response.
 export
 throwBadGateway : Exception  HttpError e => App e r
 throwBadGateway =

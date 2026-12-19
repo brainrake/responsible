@@ -4,8 +4,10 @@ import Data.List
 import Data.String
 import public Language.JSON
 
+||| Parse text from a path, query parameter or header.
 public export
 interface FromParam a where
+    ||| Return `Nothing` when the text does not represent a valid value.
     fromParam : String -> Maybe a
 
 export
@@ -33,6 +35,7 @@ FromParam Bool where
     fromParam "false" = Just False
     fromParam _ = Nothing
 
+||| A decoding failure, optionally located at a field or array index.
 public export
 data DecodeError = Invalid String | At String DecodeError
 
@@ -41,16 +44,21 @@ Show DecodeError where
     show (Invalid reason) = reason
     show (At key err) = key ++ ": " ++ show err
 
+||| Decode a JSON value into an Idris value.
 public export
 interface FromJSON a where
     constructor MkFromJSON
+    ||| Decode a parsed JSON value or report the failing location.
     fromJSON : JSON -> Either DecodeError a
 
+||| Encode an Idris value as JSON.
 public export
 interface ToJSON a where
     constructor MkToJSON
+    ||| Convert a value to a JSON tree.
     toJSON : a -> JSON
 
+||| Parse JSON text and decode it as the expected type.
 export
 decodeJSON : FromJSON a => String -> Either DecodeError a
 decodeJSON input = case Language.JSON.parse input of
@@ -149,6 +157,7 @@ export
 ToJSON a => ToJSON (List a) where
     toJSON xs = JArray (map toJSON xs)
 
+||| Decode a required object field and retain its name in errors.
 export
 field : FromJSON a => String -> JSON -> Either DecodeError a
 field key (JObject fields) = case lookup key fields of
@@ -156,8 +165,7 @@ field key (JObject fields) = case lookup key fields of
     Just value => atKey key value
 field _ _ = Left (Invalid "Expected object")
 
--- Missing and explicit null are distinct for partial updates: use Maybe a
--- as the field type when the client may clear the value with null.
+||| Return `Nothing` for a missing key and decode explicit nulls normally.
 export
 optionalField : FromJSON a => String -> JSON -> Either DecodeError (Maybe a)
 optionalField key (JObject fields) = case lookup key fields of

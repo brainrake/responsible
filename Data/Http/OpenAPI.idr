@@ -68,6 +68,7 @@ operationDoc op =
             ]
     in (toLower (show op.verb), JObject fields)
 
+||| Generate an OpenAPI 3.1 JSON document from a title, version and contract.
 export
 openAPI : String -> String -> API -> JSON
 openAPI title version api =

@@ -75,6 +75,7 @@ tryServe tries (addr, port) api =
         primIO $ close sock
 
 
+||| Run a sequential HTTP development server, trying higher ports if needed.
 export
 devServer :
     NetworkAddress  ->

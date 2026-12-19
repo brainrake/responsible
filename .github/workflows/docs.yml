@@ -1,0 +1,58 @@
+name: API docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Chez Scheme
+        run: sudo apt-get update && sudo apt-get install -y chezscheme libgmp-dev
+      - uses: actions/cache@v6
+        id: idris
+        with:
+          path: ~/.idris2
+          key: idris2-0.8.0-ubuntu-24.04-${{ runner.arch }}
+      - uses: actions/checkout@v7
+        if: steps.idris.outputs.cache-hit != 'true'
+        with:
+          repository: idris-lang/Idris2
+          ref: v0.8.0
+          path: .idris2-src
+          persist-credentials: false
+      - name: Install Idris 2
+        if: steps.idris.outputs.cache-hit != 'true'
+        working-directory: .idris2-src
+        run: |
+          make bootstrap SCHEME=chezscheme
+          make install SCHEME=chezscheme
+      - name: Generate API docs
+        run: ~/.idris2/bin/idris2 --mkdoc responsible.ipkg
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/docs
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: pages
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

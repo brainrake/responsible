@@ -2,11 +2,14 @@ module Data.Http.Schema
 
 import public Data.Http.Codec
 
+||| Provide a JSON Schema for a type.
 public export
 interface HasSchema a where
     constructor MkSchema
+    ||| The schema of the inferred type.
     schema : JSON
 
+||| Get the JSON Schema for the specified type.
 public export
 schemaOf : (a : Type) -> HasSchema a => JSON
 schemaOf a = schema {a}
@@ -63,6 +66,7 @@ HasSchema a => HasSchema (Maybe a) where
             ])
         ]
 
+||| Describe an object with named properties and required keys.
 public export
 objectSchema : List (String, JSON) -> List String -> JSON
 objectSchema fields required = JObject
@@ -71,6 +75,7 @@ objectSchema fields required = JObject
     , ("required", JArray (map JString required))
     ]
 
+||| Wrap a schema in an object with one required field.
 public export
 envelopeSchema : String -> JSON -> JSON
 envelopeSchema key inner = objectSchema [(key, inner)] [key]

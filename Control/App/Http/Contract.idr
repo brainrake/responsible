@@ -17,6 +17,7 @@ import Data.Http.Header
 import Data.List
 import Data.String
 
+||| Add an argument only when the input carries a value.
 public export
 Function : Slot -> Type -> Type
 Function Skip result = result
@@ -30,6 +31,7 @@ fillInput : (slot : Slot) -> (Value slot -> b) -> Function slot b
 fillInput Skip f = f ()
 fillInput (Arg _) f = f
 
+||| The client call type determined by an endpoint.
 public export
 ClientFn : Endpoint -> Type
 ClientFn op = Function op.slot (ClientResult op.result)
@@ -37,10 +39,12 @@ ClientFn op = Function op.slot (ClientResult op.result)
 urlFrom : Pieces -> String
 urlFrom parts = withQuery ("/" ++ joinBy "/" (map urlEncode parts.segments)) parts.params
 
+||| Render the path and query string for an endpoint and its arguments.
 export
 url : (op : Endpoint) -> Value op.slot -> String
 url op args = urlFrom (op.input.write args)
 
+||| Send a typed request without decoding the response.
 export
 callRaw : Client -> (op : Endpoint) -> Value op.slot -> ClientResult Response
 callRaw client op args = do
@@ -51,6 +55,7 @@ callRaw client op args = do
         Nothing => request configured op.verb target
         Just body => sendJSON configured op.verb target body
 
+||| Invoke an endpoint and decode one of its declared responses.
 export
 call : Client -> (op : Endpoint) -> ClientFn op
 call client op = fillInput op.slot $ \args => do
@@ -61,12 +66,14 @@ call client op = fillInput op.slot $ \args => do
         Left err => Left (InvalidJSON err)
         Right value => Right value
 
+||| The server function type, requiring a principal for protected endpoints.
 public export
 Handler : Type -> List Error -> Endpoint -> Type
 Handler principal e op = if op.protected
     then (Context principal e => Function op.slot (App e op.result))
     else Function op.slot (App e op.result)
 
+||| An endpoint paired with a handler of the required type.
 public export
 record Bound (principal : Type) (e : List Error) where
     constructor Bind
@@ -87,6 +94,7 @@ hasBody : Part -> Bool
 hasBody (Body _) = True
 hasBody _ = False
 
+||| Dispatch in order, supplying the principal only to protected handlers.
 export
 serve : {principal : Type} -> Has [Context Request, State Route String, Exception NoRoute] e =>
         Maybe principal -> List (Bound principal e) -> Api e

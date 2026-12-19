@@ -1,3 +1,4 @@
+||| HTTP handlers, routing, client calls and codecs. Import Control.App.Http.Derive for contracts.
 module Http
 
 import public Data.Maybe

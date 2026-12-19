@@ -20,6 +20,7 @@ maxBody = 8388608
 
 -- The network package's byte primitives take a Buffer, not a NUL-terminated
 -- string. A short write can stop in the middle of a UTF-8 character.
+||| Write all UTF-8 bytes, retrying partial socket writes.
 export
 sendAll : Socket -> String -> IO (Either String ())
 sendAll sock text = do
@@ -44,6 +45,7 @@ sendAll sock text = do
 fieldChar : Char -> Bool
 fieldChar c = c == '\t' || (c >= ' ' && ord c /= 127)
 
+||| Check HTTP header name and value characters.
 export
 validHeader : Header -> Bool
 validHeader (k, v) = k /= "" && all token (unpack k) && all fieldChar (unpack v)
@@ -189,11 +191,13 @@ receive sock frame = do
                     Right info => bodyLoop chunk buf start (used + n) info
 
 
+||| Read one bounded HTTP request using Content-Length for the body.
 export
 receiveRequest : Socket -> IO (Either String Request)
 receiveRequest sock = receive sock requestFrame
 
 
+||| Send one HTTP request over IPv4 and close the connection.
 export
 exchange : NetworkAddress -> Method -> String -> Headers -> String -> IO (Either String Response)
 exchange (addr@(IPv4Addr _ _ _ _), port) method target hs body = do

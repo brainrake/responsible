@@ -8,10 +8,14 @@ import Data.List
 import Data.Maybe
 import Data.String
 
+||| Render a path, query or header value and describe its schema.
 public export
 interface ToParam a where
+    ||| Render a value before URL encoding.
     toParam : a -> String
+    ||| Describe the parameter type for OpenAPI.
     paramSchema : JSON
+    ||| Encode a parameter default as a JSON value.
     paramValue : a -> JSON
     paramValue = JString . toParam
 
@@ -48,10 +52,12 @@ ToParam Bool where
     paramValue = JBoolean
     paramSchema = JObject [("type", JString "boolean")]
 
+||| Match no additional input and supply no argument.
 public export
 blank : Input Skip
 blank = MkInput [] (\captures, _ => Right ((), captures)) (\_ => Parts [] [] [] Nothing)
 
+||| Match a literal path segment without adding an argument.
 public export
 s : String -> Input Skip
 s literal = MkInput [Literal literal] blank.read (\_ => Parts [literal] [] [] Nothing)
@@ -62,6 +68,7 @@ parseParam label raw = case fromParam raw of
     Nothing => Left ("Invalid " ++ label)
     Just value => Right value
 
+||| Capture a named path segment as the specified type.
 public export
 pathParam : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
 pathParam a name = MkInput [PathParam name (paramSchema {a})] consume
@@ -73,20 +80,22 @@ pathParam a name = MkInput [PathParam name (paramSchema {a})] consume
         value <- parseParam ("path parameter: " ++ name) raw
         Right (value, rest)
 
--- An expected input type can determine the capture. In an untyped route
--- the capture itself supplies the type, e.g. str "slug" or nat "id".
+||| Infer the capture type from the expected input type.
 public export
 path : {a : Type} -> (FromParam a, ToParam a) => String -> Input (Arg a)
 path {a} = pathParam a
 
+||| Capture a named path segment as a string.
 public export
 str : String -> Input (Arg String)
 str = path
 
+||| Capture a named path segment as a natural number.
 public export
 nat : String -> Input (Arg Nat)
 nat = path
 
+||| Convert an input in both directions using a pair of inverse functions.
 public export
 imap : (a -> b) -> (b -> a) -> Input (Arg a) -> Input (Arg b)
 imap forward backward input = MkInput input.parts consume (input.write . backward)
@@ -96,6 +105,7 @@ imap forward backward input = MkInput input.parts consume (input.write . backwar
         (value, rest) <- input.read captures req
         Right (forward value, rest)
 
+||| Describe an optional query parameter that may occur at most once.
 public export
 queryOpt : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg (Maybe a))
 queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] consume emit
@@ -113,6 +123,7 @@ queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] consume emit
     emit Nothing = blank.write ()
     emit (Just value) = Parts [] [(name, toParam value)] [] Nothing
 
+||| Describe a required query parameter that must occur exactly once.
 public export
 queryParam : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
 queryParam a name = MkInput [QueryParam name True (paramSchema {a})] consume (opt.write . Just)
@@ -125,6 +136,7 @@ queryParam a name = MkInput [QueryParam name True (paramSchema {a})] consume (op
         (Just value, rest) <- opt.read captures req | _ => Left ("Missing query parameter: " ++ name)
         Right (value, rest)
 
+||| Use and document a default for an absent query parameter.
 public export
 queryOr : (a : Type) -> (FromParam a, ToParam a) => String -> a -> Input (Arg a)
 queryOr a name fallback =
@@ -134,19 +146,24 @@ queryOr a name fallback =
     { parts := [QueryParam name False schema] }
         (imap (fromMaybe fallback) Just (queryOpt a name))
 
+||| Describe a value using a set of query parameters.
 public export
 interface HasQuery a where
     constructor MkQuery
+    ||| Infer the query record from the expected input type.
     queryFields : Input (Arg a)
 
+||| Use a record as the query input for an endpoint.
 public export
 query : (a : Type) -> HasQuery a => Input (Arg a)
 query a = queryFields {a}
 
+||| Explicit alias for `query`.
 public export
 queryRecord : (a : Type) -> HasQuery a => Input (Arg a)
 queryRecord = query
 
+||| Require a single header, matching its name case-insensitively.
 public export
 requestHeader : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
 requestHeader a name = MkInput [HeaderParam name (paramSchema {a})] consume
@@ -160,6 +177,7 @@ requestHeader a name = MkInput [HeaderParam name (paramSchema {a})] consume
             Right (value, captures)
         _ => Left ("Repeated header: " ++ name)
 
+||| Describe a JSON request body with an explicit schema.
 public export
 bodyJSON : (a : Type) -> (FromJSON a, ToJSON a) => JSON -> Input (Arg a)
 bodyJSON a schema = MkInput [Body schema] consume
@@ -176,6 +194,7 @@ mergePieces left right = Parts (left.segments ++ right.segments)
                                (left.headers ++ right.headers)
                                (left.payload <|> right.payload)
 
+||| Combine inputs in order, omitting literal segments from the argument.
 public export
 pair : {l, r : Slot} -> Input l -> Input r -> Input (combine l r)
 pair {l} {r} left right = MkInput (left.parts ++ right.parts) consume emit
@@ -202,6 +221,7 @@ pair {l} {r} left right = MkInput (left.parts ++ right.parts) consume emit
 
 public export infixl 6 </>
 
+||| Compose request inputs from left to right.
 public export
 (</>) : {l, r : Slot} -> Input l -> Input r -> Input (combine l r)
 (</>) = pair

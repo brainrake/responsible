@@ -7,28 +7,34 @@ import Data.Maybe
 
 %language ElabReflection
 
+||| Configure an envelope, omission of absent fields or a field default.
 public export
 data JSONOption = Wrapped String | OmitNothing | DefaultFor String TTImp
 
+||| Encode a present field or omit it when absent.
 public export
 provided : ToJSON a => String -> Maybe a -> List (String, JSON)
 provided key Nothing = []
 provided key (Just value) = [(key, toJSON value)]
 
+||| Decode a field using the fallback only if the key is missing.
 public export
 fieldOr : FromJSON a => String -> a -> JSON -> Either DecodeError a
 fieldOr key fallback json = fromMaybe fallback <$> optionalField key json
 
+||| Attach a typed default to an object schema.
 public export
 withDefault : ToJSON a => a -> JSON -> JSON
 withDefault x (JObject props) = JObject (("default", toJSON x) :: props)
 withDefault _ other = other
 
+||| Require a JSON object before running the decoder.
 public export
 readObject : (JSON -> Either DecodeError a) -> JSON -> Either DecodeError a
 readObject decode json@(JObject _) = decode json
 readObject _ _ = Left (Invalid "Expected object")
 
+||| Decode a value inside a named object field, retaining its error path.
 public export
 readWrapped : String -> (JSON -> Either DecodeError a) -> JSON -> Either DecodeError a
 readWrapped key decode json = do
@@ -99,14 +105,17 @@ derive codecs opts source = do
         hint ("encodeFor" ++ suffix) (app `(ToJSON) [ty]) (app `(MkToJSON) [encode])
         hint ("decodeFor" ++ suffix) (app `(FromJSON) [ty]) (app `(MkFromJSON) [wrapped])
 
+||| Generate a record schema without replacing existing codecs.
 export
 deriveSchema : Name -> Elab ()
 deriveSchema = derive False []
 
+||| Derive record codecs and a schema with custom field and envelope rules.
 export
 deriveJSONWith : List JSONOption -> Name -> Elab ()
 deriveJSONWith = derive True
 
+||| Derive JSON codecs and a schema for a non-parameterized record.
 export
 deriveJSON : Name -> Elab ()
 deriveJSON = deriveJSONWith []

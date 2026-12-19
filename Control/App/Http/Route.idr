@@ -13,11 +13,12 @@ import Control.App.Http.Api
 import Control.App.Console
 
 
---  tag for router state
+||| State tag for the matched path prefix.
 public export
 data Route : Type where
 
 
+||| A path miss or a method mismatch with the allowed methods.
 public export
 data NoRoute = MkNoRoute | WrongMethod (List Method)
 
@@ -38,6 +39,7 @@ Exception NoRoute e => Monoid (Api e) where
     neutral = throw MkNoRoute
 
 
+||| Try routes in order until one handles the request.
 export
 concat : Exception NoRoute e =>
     List (Api e) -> Api e
@@ -45,6 +47,7 @@ concat apis =
     foldr (<+>) (throw MkNoRoute) apis
 
 
+||| Turn unmatched paths into 404 and method mismatches into 405 with `Allow`.
 export
 handleNoRoute : Api (NoRoute :: e) -> Api e
 handleNoRoute api =
@@ -54,6 +57,7 @@ handleNoRoute api =
             ("Allow", joinBy ", " (nub (map show ms))) methodNotAllowed
 
 
+||| Run a handler with the request and a fresh route state.
 export
 router :
     Request ->
@@ -63,6 +67,7 @@ router request api =
     newContext request $ new {tag=Route} "" $ handleNoRoute $ api
 
 
+||| Read the current request.
 export
 getRequest : Context Request e =>
     App e Request
@@ -70,6 +75,7 @@ getRequest =
     getContext Request
 
 
+||| Read the path prefix matched so far.
 export
 getRoute : State Route String e =>
     App e String
@@ -87,6 +93,7 @@ within previous part api = do
         throw (the NoRoute miss)
 
 
+||| Match a literal path segment and backtrack if the nested handler misses.
 export
 route : Has [ Context Request, State Route String, Exception NoRoute ] e =>
     String -> Api e -> Api e
@@ -100,6 +107,7 @@ route urlPart api = do
     within route urlPart api
 
 
+||| Try alternatives under a common literal path segment.
 export
 routes : Has [ Context Request, State Route String, Exception NoRoute] e =>
     String -> List (Api e) -> Api e
@@ -107,6 +115,7 @@ routes str as =
     route str $ concat as
 
 
+||| Pass one raw path segment to a handler without percent-decoding it.
 export
 param : Has [ Context Request, State Route String, Exception NoRoute] e =>
     (String -> Api e) -> Api e
@@ -120,6 +129,7 @@ param f = do
     within route param (f param)
 
 
+||| Require an exact path and method match.
 export
 method : Has [Context Request, State Route String] e =>
     Method -> Api e -> (Exception NoRoute e => Api e)
@@ -133,6 +143,7 @@ method m api = do
     api
 
 
+||| Match GET at the end of the path.
 export
 get : Has [Context Request, State Route String] e =>
     Api e -> (Exception NoRoute e => Api e)
@@ -140,6 +151,7 @@ get =
     method Get
 
 
+||| Match POST at the end of the path.
 export
 post : Has [Context Request, State Route String] e =>
     Api e -> (Exception NoRoute e => Api e)
@@ -147,6 +159,7 @@ post =
     method Post
 
 
+||| Match PUT at the end of the path.
 export
 put : Has [Context Request, State Route String] e =>
     Api e -> (Exception NoRoute e => Api e)
@@ -154,6 +167,7 @@ put =
     method Put
 
 
+||| Match DELETE at the end of the path.
 export
 delete : Has [Context Request, State Route String] e =>
     Api e -> (Exception NoRoute e => Api e)
