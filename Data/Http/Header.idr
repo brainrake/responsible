@@ -1,6 +1,7 @@
 module Data.Http.Header
 
 import Data.List
+import Data.String
 import Data.String.Parser
 
 
@@ -13,7 +14,7 @@ Header =
 public export
 Headers : Type
 Headers =
-    List Header 
+    List Header
 
 
 public export
@@ -27,16 +28,24 @@ encodeHeaders headers =
 public export
 parseHeader : Parser Header
 parseHeader =
-    (,) <$> takeWhile1 (/= ':') <* spaces <* string ":" <* spaces <*> takeWhile1 (/= '\r')
+    (,) <$> takeWhile1 (\c => c /= ':' && not (isSpace c)) <* char ':'
+        <* takeWhile (\c => c == ' ' || c == '\t')
+        <*> takeWhile (\c => c /= '\r' && c /= '\n')
 
 
 public export
 parseHeaders : Parser Headers
 parseHeaders =
-    some (parseHeader <* string "\r\n")
+    many (parseHeader <* string "\r\n")
+
+
+export
+lookupHeader : String -> Headers -> Maybe String
+lookupHeader key headers =
+    map snd (find (\(name, _) => toLower name == toLower key) headers)
 
 
 export
 setHeader : Header -> Headers -> Headers
 setHeader (k, v) h =
-    (k, v) :: filter (\(x, _) => x /= k) h
+    (k, v) :: filter (\(x, _) => toLower x /= toLower k) h

@@ -17,10 +17,10 @@ export
 authorized : Context Request e => (Context Token e => Api e) -> Api e
 authorized api = do
     request <- getRequest
-    maybe 
-        (pure unauthorized) 
+    maybe
+        (pure unauthorized)
         (\token => newContext token api)
-        (lookup "Authorization" request.headers >>= parseJwt)
+        (lookupHeader "Authorization" request.headers >>= parseJwt)
 
 
 export
