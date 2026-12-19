@@ -29,6 +29,7 @@ Prerequisites: `idris2`
 ./run.sh
 ```
 
+- `newContext` supplies an immutable, scoped value. Read it directly with `context Request` or as an `App` action with `getContext Request`. Use an explicit store for shared mutable state.
 
 ### Routing and tests
 

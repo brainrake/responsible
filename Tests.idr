@@ -4,6 +4,10 @@ import Http
 import Control.App.Http.Test
 import Language.JSON
 
+failing "Can't find an implementation for Context"
+    fabricate : Nat -> Nat
+    fabricate n = context Nat
+
 api : Has [Context Request, State Route String, Exception NoRoute] e => Api e
 api = with Control.App.Http.Route.get do
     concat [ get (pure $ ok "root")
@@ -53,6 +57,13 @@ main = do
         , check "JSON media type" (Just "application/json") (lookupHeader "content-type" json.headers)
         , check "UTF-8 response length" "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain; charset=utf-8\r\n\r\né" (encodeResponse (ok "é"))
         , check "204 has no length or body" "HTTP/1.1 204 No Content\r\n\r\n" (encodeResponse noContent)
+        , do r <- perform (requestFromTarget Get "/" [] "") $ newContext "reader" $ do
+                 label <- getContext String
+                 pure (ok label)
+             check "scoped context" "reader" r.body
+        , do r <- perform (requestFromTarget Get "/context" [] "") $ newContext "reader" $
+                    pure (ok (context String ++ (context Request).path))
+             check "direct context access by type" "reader/context" r.body
         ]
   where
     bodyOf : Request -> String
