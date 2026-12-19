@@ -25,7 +25,7 @@ listener api req res = do
     u <- M.url req
     h <- M.headers req
     d <- M.read req
-    let request = MkRequest (methodFromString m) u [] h d
+    let request = requestFromTarget (methodFromString m) u h d
     response <- Control.App.run (router request api)
     let contentLength = strLength response.body
     let fullResponse = setResponseHeader ("Content-Length", show contentLength) response
