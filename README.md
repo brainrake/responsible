@@ -1,8 +1,8 @@
 # `responsible`
+
 `responsible` is an Idris2 HTTP RESTful API server.
 
 This is experimental code. Don't use it for anything important.
-
 
 ### Motivating example
 
@@ -12,11 +12,11 @@ import Http
 main : IO ()
 main = with Control.App.Http.Route.get do
     run $ devServer "127.0.0.1:8000" $
-        routes "hello" 
+        routes "hello"
             [ get $ pure $ ok "Hello, Http!"
-            , param $ \name => 
+            , capture String $ \name =>
                 get $ pure $ ok $ "Hello, " ++ name ++ "!"
-            ]         
+            ]
 ```
 
 See more [Examples](Examples/).
@@ -28,6 +28,8 @@ Prerequisites: `idris2`
 ```
 ./run.sh
 ```
+
+[Hello](Examples/Hello.idr) serves `GET /hello`, `GET /hello/Ada%20Lovelace` and `POST /hello/post-here`. Its `GET /admin` route checks for the literal header `Authorization: Bearer demo`. This is a local example, not real authentication or JWT verification.
 
 ### Typed inputs and JSON
 

@@ -2,50 +2,32 @@ module Examples.Hello
 
 import Http
 
-
-hello : Has [ Context Request, Log ] e => Api e
-hello = do
-    r <- getRequest
-    -- -- crash:
-    --logStr "Hello, Console!"
-    --logStr "Headers: "
-    --log r.headers
-    header ("test", "test") $ do
-        pure $ ok $ "Hello, Http! " ++ r.path
- 
+hello : Context Request e => Api e
+hello = header ("test", "test") $
+    pure (ok ("Hello, Http! " ++ (context Request).path))
 
 greet : String -> Api e
-greet name =
-    pure $ ok $ "Hello, " ++ name ++ "!"
+greet name = pure (ok ("Hello, " ++ name ++ "!"))
 
+-- Local demo only: a literal header check, not JWT verification.
+admin : Context Request e => Api e
+admin = case lookupHeader "Authorization" (context Request).headers of
+    Nothing => pure unauthorized
+    Just "Bearer demo" => pure (ok "da Truf")
+    Just _ => pure forbidden
 
-admin : Has [ Context Token ] e => Api e -> Api e
-admin api = do
-    MkToken "FAKE" <- getToken
-    | _ => pure forbidden
-    api
-
-
-api : Has 
-    [ Context Request
-    , State Route String
-    , Exception NoRoute
-    , Log
-    ] e => Api e
+api : Has [Context Request, State Route String, Exception NoRoute] e => Api e
 api = with Control.App.Http.Route.get do
-    concat 
+    concat
         [ routes "hello"
             [ get hello
-            , route "post-here" $ 
+            , route "post-here" $
                 post hello
-            , param $ \name =>
-                get $ greet name
+            , capture String $ \name =>
+                get (greet name)
             ]
-        , route "admin" $ authorized $ admin $ 
-            pure $ ok "da Truf"
+        , route "admin" $ get admin
         ]
 
-
 main : IO ()
-main = do
-    run $ devServer "127.0.0.1:8000" api
+main = run $ devServer "127.0.0.1:8000" api
