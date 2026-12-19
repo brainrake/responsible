@@ -151,6 +151,27 @@ api viewer = serve viewer (%runElab bindAPI `{notes})
 
 Unqualified names work when unambiguous. See [ContractTests.idr](ContractTests.idr) for the complete small example and compile-time checks.
 
+### Scoped context
+
+`context : (t : Type) -> Context t e => t` reads the value carried by an implicit argument. Idris resolves that argument by the requested type at compile time. No registry or handler reflection is involved. For frequently used dependencies, give them ordinary local names as in Conduit:
+
+```idris
+view : Context View e => View
+view = context View
+
+me : Context User e => User
+me = context User
+```
+
+```idris
+currentUser = pure (userInfo me)
+
+feed (limit, offset) =
+    page view limit offset (filter (\a => elem a.author me.follows) view.db.articles)
+```
+
+`view` is available through Conduit's shared `Needs`; `me` requires `Context User e`, which only `authenticated` operations receive. Trying to use `me` in a public handler fails to type-check. Use distinct wrapper types for different roles carrying the same underlying type.
+
 ### Inferred inputs
 
 When the surrounding type tells Idris what to parse, use `path` for captures and `queryFields` for a derived query record:
@@ -184,6 +205,29 @@ searchAPI = GET "search" (s "search" </> query Search) (textOutput 200)
 `query Search` is short for `queryRecord Search`. When the record type is known, `queryFields` needs no argument. For example, Conduit's `imap` infers `Pagination` from its `PageBy` constructor.
 
 `Find "Idris" Nothing 5` produces `/search?term=Idris&limit=5`. Plain fields are required, `Maybe` fields can be omitted, and defaults apply only to missing fields. Repeated or malformed values return 400. OpenAPI includes required flags and defaults. Use `deriveQuery` without defaults, or share defaults across records with `for_` as in [ConduitModel.idr](Examples/ConduitModel.idr).
+
+### Conduit demo
+
+```sh
+idris2 -p contrib -p network -o conduit Examples/Conduit.idr
+./build/exec/conduit
+```
+
+[Conduit](Examples/Conduit.idr) serves a RealWorld-style API at `http://127.0.0.1:8000/api`. Send `Content-Type: application/json` with JSON bodies. Register via `POST /api/users` with `{"user":{"username":"alice","email":"alice@example.test","password":"demo-only"}}`. Use the returned `user.token` as `Authorization: Token <token>` on subsequent requests.
+
+Publish via `POST /api/articles` with `{"article":{"title":"Hello Idris","description":"Intro","body":"First post","tagList":["idris"]}}`. Use `article.slug` for edits, comments and favorites. List articles with `?tag=idris&limit=10&offset=0`.
+
+[Examples/ConduitAPI.idr](Examples/ConduitAPI.idr) is the single source of paths, methods, authentication requirements, inputs and success responses. [Examples/ConduitModel.idr](Examples/ConduitModel.idr) holds the typed requests and public response records. The flat client returns `UserInfo`, `Profile`, `ArticleInfo`, `ArticlePage`, `CommentInfo` and typed lists, not JSON trees. The contract already includes `/api`.
+
+```idris
+articleAuthor : Client -> String -> ClientResult String
+articleAuthor client slug = do
+    Right article <- (connectConduit client).article slug
+        | Left err => pure (Left err)
+    pure (Right article.author.username)
+```
+
+**Local demo only:** use throwaway data. Authentication uses predictable demo tokens and in-memory password comparisons, not production credentials or JWT verification. The store assumes the sequential dev server and resets on restart.
 
 ### Routing and tests
 
