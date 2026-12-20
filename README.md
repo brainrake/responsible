@@ -19,7 +19,7 @@ Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port
 
 ## Shared contract
 
-For public routes, [HelloAPI](Examples/HelloAPI.idr) uses `derivePublicAPI` to generate the client and handler signatures. After the handlers, ``%runElab exportAPI "api" `{contract}`` binds them and exports `api`.
+[HelloAPI](Examples/HelloAPI.idr) and [Conduit](Examples/Conduit/Server.idr) define one `ServerSpec`. Use `%runElab declareAPI server` before the handlers and `%runElab exportAPI "api" server` after them.
 
 Use `deriveAPI` for a standalone client:
 
@@ -44,7 +44,7 @@ notes = group "notes"
 
 [Models](Examples/Conduit/Model.idr) · [Contract](Examples/Conduit/API.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Examples/Conduit/Tests.idr)
 
-`declareHandlers` and `exportAPIWith` generate a dispatcher that takes `Maybe User`. Only protected handlers receive `Context User`.
+Conduit's `Handlers` spec generates a dispatcher that takes `Maybe User`. Only protected handlers receive `Context User`.
 
 ```sh
 idris2 -p contrib -p network -o conduit Examples/Conduit/Server.idr

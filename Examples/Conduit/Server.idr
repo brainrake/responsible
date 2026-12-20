@@ -194,7 +194,10 @@ page v limit offset matches = do
     articles <- traverse (articleInfo v) (take limit (drop offset matches))
     pure (MkArticlePage articles (length matches))
 
-%runElab declareHandlers `{contract} `{User} `{Needs}
+server : ServerSpec
+server = Handlers `{contract} `{User} `{Needs}
+
+%runElab declareAPI server
 
 hello = pure ("Hello, Http! " ++ (context Request).path)
 
@@ -312,7 +315,7 @@ deleteComment (slug, id) = do
     checkOwner c.author
     saveArticle view ({ comments $= filter ((/= id) . cid) } a)
 
-%runElab exportAPIWith "dispatch" `{contract} `{User} `{Needs}
+%runElab exportAPI "dispatch" server
 
 export
 api : Has [Routing, CanIO, Context Store] e => Api e

@@ -13,13 +13,16 @@ contract = group "hello"
     , GET "greet" (str "name") (textOutput 200)
     ]
 
-%runElab derivePublicAPI "Hello" `{contract}
+server : ServerSpec
+server = PublicAPI "Hello" `{contract}
+
+%runElab declareAPI server
 
 hello = pure ("Hello, Http! " ++ (context Request).path)
 postHere = hello
 greet name = pure ("Hello, " ++ name ++ "!")
 
-%runElab exportAPI "api" `{contract}
+%runElab exportAPI "api" server
 
 main : IO ()
 main = run $ devServer "127.0.0.1:8000" api

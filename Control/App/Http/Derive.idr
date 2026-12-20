@@ -92,10 +92,19 @@ publicOperations source = do
         when secure $ fail ("Protected operation in public API: " ++ name)
     pure ops
 
-||| Derive a client and request-aware handlers for a public-only contract.
+||| The contract and handler requirements shared by declaration and binding.
+public export
+data ServerSpec
+    = ||| Generate a client and public handlers with request context.
+      PublicAPI String Name
+    | ||| Use a contract, principal type and handler constraint, in that order.
+      Handlers Name Name Name
+
+||| Declare handler signatures before their definitions.
 export
-derivePublicAPI : String -> Name -> Elab ()
-derivePublicAPI label source = do
+declareAPI : ServerSpec -> Elab ()
+declareAPI (Handlers source principal needs) = declareHandlers source principal needs
+declareAPI (PublicAPI label source) = do
     ops <- publicOperations source
     -- Keep client projections out of the handlers' namespace.
     declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
@@ -126,18 +135,14 @@ exportDefinition name ty body = do
     declare [ IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
             , IDef EmptyFC fn [PatClause EmptyFC (IVar EmptyFC fn) body] ]
 
-||| Bind public handlers and export the resulting API under the given name.
+||| Bind the handlers and export a named API or a dispatcher taking a Maybe principal.
 export
-exportAPI : String -> Name -> Elab ()
-exportAPI name source = do
+exportAPI : String -> ServerSpec -> Elab ()
+exportAPI name (PublicAPI _ source) = do
     bindings <- publicOperations source >>= bindingsFor
     let ty = `({0 e : List Error} -> Routing e => Api e)
     exportDefinition name ty `(servePublic ~(bindings))
-
-||| Export a dispatcher taking a Maybe principal, using the same arguments as `declareHandlers`.
-export
-exportAPIWith : String -> Name -> Name -> Name -> Elab ()
-exportAPIWith name source principal needs = do
+exportAPI name (Handlers source principal needs) = do
     bindings <- operations source >>= bindingsFor
     let user = IVar EmptyFC principal
     let deps = IVar EmptyFC needs

@@ -75,7 +75,7 @@ namespace Incomplete
         incomplete = %runElab bindAPI `{spec}
 
     failing "Missing handler: hello"
-        %runElab exportAPI "incompleteAPI" `{Examples.HelloAPI.contract}
+        %runElab exportAPI "incompleteAPI" (PublicAPI "Hello" `{Examples.HelloAPI.contract})
 
 failing "Mismatch between"
     badClient : NotesClient -> ClientResult (Maybe String)
@@ -87,11 +87,14 @@ duplicate = GET "first" (s "same") (emptyAt 204) ++ GET "second" (s "same") (emp
 failing "Duplicate route"
     %runElab deriveAPI "Duplicate" `{ContractTests.duplicate}
 
-failing "Protected operation in public API: writeNote"
-    %runElab derivePublicAPI "PublicNotes" `{ContractTests.spec}
+publicNotes : ServerSpec
+publicNotes = PublicAPI "PublicNotes" `{ContractTests.spec}
 
 failing "Protected operation in public API: writeNote"
-    %runElab exportAPI "notesAPI" `{ContractTests.spec}
+    %runElab declareAPI publicNotes
+
+failing "Protected operation in public API: writeNote"
+    %runElab exportAPI "notesAPI" publicNotes
 
 export
 contractTests : IO ()
