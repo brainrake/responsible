@@ -1,44 +1,72 @@
+module Examples.Pokepeare
+
 import Http
-import CommandLine
-import Json
+import Data.String
+import System
+import System.File
 
+-- The native transport is plain HTTP. Use curl for these two HTTPS origins.
+https : String -> Client
+https origin = localClient $ \req => do
+    let args = ["curl", "-q", "-sS", "--max-time", "10", "--max-filesize", "2097152",
+                "--write-out", "%{http_code}"]
+    let body = if req.method == Post then ["--json", req.body] else []
+    Right pipe <- Escaped.popen (args ++ body ++ [origin ++ req.path]) Read
+        | Left _ => pure badGateway
+    output <- fRead pipe
+    0 <- pclose pipe | _ => pure badGateway
+    let Right raw = output | Left _ => pure badGateway
+    let text = trim raw
+    let size = strLength text - 3
+    if size < 0 then pure badGateway else
+        pure (MkResponse (cast (strSubstr size 3 text)) [] (strSubstr 0 size text))
 
-handleError : String -> App e (Result HttpError r) -> Exception HttpException e => App e r
-handleError _ (Ok x) = pure $ x
-handleError _ (Err (BadCode 404 _)) = throwNotFound
-handleError thing (Err err) = throwHttpError $ { body := "Error requesting " ++ thing ++ ": " ++ show err } badGateway
+fetch : (CanIO e, Exception Response e) => ClientResult Response -> App e JSON
+fetch call = do
+    result <- primIO call
+    let Right value = the (Either ClientError JSON) (result >>= expectJSON)
+        | Left (UnexpectedStatus r) => throw (if r.code == 404 then notFound else badGateway)
+        | Left _ => throw badGateway
+    pure value
 
+nested : String -> String -> JSON -> Either DecodeError String
+nested outer inner json = field outer json >>= field inner
 
-pokepeare : HasErr HttpExcetion e => String -> Api e
-pokepeare name = do
-    let pokemonUrl = "https://pokeapi.co/api/v2/pokemon/" 
-    let shakespeareUrl = "https://api.funtranslations.com/translate/shakespeare.json"
-    
-    speciesUrl <- handleError "pokemon" do
-        getJson $ pokemonUrl ++ name $ at ["species" "url"] string
-    
-    storyText <- handleError "story text" $ do
-        getJson speciesUrl $ at [ "flavor_text_entries", "0", "flavor_text" ] string
+english : JSON -> Maybe String
+english entry = do
+    let Right "en" = nested "language" "name" entry | _ => Nothing
+    let Right text = the (Either DecodeError String) (field "flavor_text" entry) | _ => Nothing
+    pure (unwords (words text))
 
-    description <- handleError "shakespeare translation" $ do
-        postJson shakespeareUrl $ toJson [ ( "text", storyText ) ] $ at [ "contents", "transated" ] string
+translate : (CanIO e, Exception Response e) => Client -> Client -> String -> Api e
+translate dex translator name = do
+    pokemon <- fetch (request dex Get ("/pokemon/" ++ urlEncode name ++ "/"))
+    let Right species = nested "species" "name" pokemon | _ => throw badGateway
+    info <- fetch (request dex Get ("/pokemon-species/" ++ urlEncode species ++ "/"))
+    let Right entries = the (Either DecodeError (List JSON)) (field "flavor_text_entries" info)
+        | _ => throw badGateway
+    let text :: _ = mapMaybe english entries | [] => throw badGateway
+    result <- fetch (sendJSON translator Post "/translate/shakespeare.json" (JObject [("text", JString text)]))
+    let Right desc = nested "contents" "translated" result | _ => throw badGateway
+    pure (ok (JObject [("name", JString name), ("description", JString desc)]))
 
-    pure $ ok $ toJson [ ( "name", name ), ( "description", description ) ]
+||| Translate a Pokémon's English description using the supplied clients.
+export
+pokepeare : (Routing e, CanIO e) => Client -> Client -> Api e
+pokepeare dex translator = with Control.App.Http.Route.get do
+    route "pokemon" $ capture String $ \name => get $ respond $ translate dex translator name
 
+address : List String -> String -> String -> Maybe NetworkAddress
+address [] host port = networkAddressFromString (host ++ ":" ++ port)
+address ("-i" :: host :: rest) _ port = address rest host port
+address ("-p" :: port :: rest) host _ = address rest host port
+address _ _ _ = Nothing
 
 main : IO ()
 main = do
-    (host, port) <- 
-        commandLine "Convert Pokemons to Hamlet" <$> (,) 
-            <$> optional "i" "ip" $ IPv4Addr 127 0 0 1
-            <*> optional "p" "port" 8000 
-    devServer (host, port) $ do 
-        route "pokemon" $ param \name => 
-            get $ pokepeare name
-
-
-namespace Test
-    main : IO ()
-    main = printLn $ do
-        response <- run $ pokepeare "bulbasaur"
-        putStrLn $ response.body == toJson [ ( "name", "bulbasaur" ), ( "description", "A strange seed wast planted on its back at birth. The plant sprouts and grows with this pokémon." )]
+    args <- getArgs
+    let Just addr = address (drop 1 args) "127.0.0.1" "8000"
+        | Nothing => die "Usage: pokepeare [-i IPv4] [-p PORT]"
+    let dex = https "https://pokeapi.co/api/v2"
+    let translator = https "https://api.funtranslations.com"
+    run $ devServer addr (pokepeare dex translator)

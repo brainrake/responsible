@@ -7,6 +7,7 @@ import Language.JSON
 import ContractTests
 import Examples.Basic
 import Examples.Conduit.Tests
+import Examples.Pokepeare
 
 failing "Can't find an implementation for IsJust"
     badAddress : NetworkAddress
@@ -50,6 +51,22 @@ api = with Control.App.Http.Route.get do
 sendRequest : Method -> String -> IO Response
 sendRequest m target = perform (requestFromTarget m target [] "") api
 
+pokemon : String -> IO Response
+pokemon name = perform (requestFromTarget Get ("/pokemon/" ++ name) [] "") $
+    pokepeare (localClient dex) (localClient translator)
+  where
+    dex : Request -> IO Response
+    dex req = pure $ case req.path of
+        "/pokemon/bulbasaur/" => ok #"{"species":{"name":"bulbasaur"}}"#
+        "/pokemon-species/bulbasaur/" => ok #"{"flavor_text_entries":[{"language":{"name":"fr"}},{"language":{"name":"en"},"flavor_text":"A strange\nseed"}]}"#
+        "/pokemon/broken/" => ok "{}"
+        _ => notFound
+    translator : Request -> IO Response
+    translator req = pure $ case (req.method, req.path, decodeJSON {a=JSON} req.body) of
+        (Post, "/translate/shakespeare.json", Right (JObject [("text", JString "A strange seed")])) =>
+            ok #"{"contents":{"translated":"A strange seed wast planted"}}"#
+        _ => badGateway
+
 main : IO ()
 main = do
     let req = decodeRequest "GET /posts?tag=a+b&empty=&tag=%C3%A9%26&flag HTTP/1.1\r\nHost: localhost\r\n\r\n"
@@ -69,6 +86,10 @@ main = do
                   ]
         , do r <- perform (requestFromTarget Get "/hello/Ada%20Lovelace" [] "") basic
              check "Basic greeting" "Hello, Ada Lovelace!" r.body
+        , do r <- pokemon "bulbasaur"
+             check "Pokepeare translates English text" (200, #"{"name":"bulbasaur","description":"A strange seed wast planted"}"#) (r.code, r.body)
+        , check "Pokepeare missing Pokémon" 404 (!(pokemon "missing")).code
+        , check "Pokepeare malformed upstream data" 502 (!(pokemon "broken")).code
         , check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
         , check "group and decode query values"
             (Just
