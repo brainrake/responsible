@@ -197,4 +197,4 @@ api = do
 main : IO ()
 main = do
     store <- newStore
-    run $ listen "127.0.0.1:8000" (newContext store api)
+    devServer "Conduit" endpoints (newContext store api)

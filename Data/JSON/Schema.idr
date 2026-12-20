@@ -32,6 +32,7 @@ HasSchema Integer where
         [ ("type", JString "integer")
         , ("minimum", JNumber (-9007199254740991.0))
         , ("maximum", JNumber 9007199254740991.0)
+        , ("examples", JArray [JNumber 1])
         ]
 
 public export
@@ -44,6 +45,7 @@ HasSchema Nat where
         [ ("type", JString "integer")
         , ("minimum", JNumber 0)
         , ("maximum", JNumber 9007199254740991.0)
+        , ("examples", JArray [JNumber 1])
         ]
 
 public export

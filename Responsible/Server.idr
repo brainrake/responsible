@@ -1,6 +1,7 @@
 module Responsible.Server
 
 import public Responsible.API
+import Responsible.OpenAPI
 import public Network.HTTP.Server
 import Data.Maybe
 
@@ -70,3 +71,55 @@ serve user bindings = Network.HTTP.Route.concat (map dispatch bindings)
 export
 servePublic : Routing e => List (Binding Void e) -> Application e
 servePublic = serve Nothing
+
+html : String -> Response
+html = MkResponse 200 [("Content-Type", "text/html; charset=utf-8")]
+
+welcome : Response
+welcome = html """
+    <!doctype html>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Responsible</title>
+    <style>body { margin: 35vh 1rem 0; text-align: center; font: 1rem system-ui }</style>
+    <h1>Welcome to Responsible</h1>
+    <a href="/docs">API docs →</a>
+    """
+
+swagger : Response
+swagger = html """
+    <!doctype html>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Swagger UI</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
+          integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous">
+    <div id="swagger-ui"><a href="/openapi.json">OpenAPI specification</a></div>
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+            integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
+    <script>
+      SwaggerUIBundle({url: "/openapi.json", dom_id: "#swagger-ui", deepLinking: true, validatorUrl: null})
+    </script>
+    """
+
+||| Serve `/docs` and `/openapi.json`, linking to the docs if `/` is unhandled.
+export
+withDocs : Routing e => JSON -> Application e -> Application e
+withDocs spec app = Network.HTTP.Route.concat
+    [ route "docs" $ method Get $ pure swagger
+    , route "openapi.json" $ method Get $ pure (ok spec)
+    , catch app $ \miss => case miss of
+        MkNoRoute => method Get $ pure welcome
+        WrongMethod _ => throw miss
+    ]
+
+||| Run a local development server with Swagger UI and generated OpenAPI docs.
+export
+devServer : {default "127.0.0.1:8000" addr : NetworkAddress} -> {default "1.0" version : String} ->
+            String -> API ->
+            (forall e. Has [Context Request, State Route String, CanIO, Log] e => Application (NoRoute :: e)) ->
+            IO ()
+devServer {addr} {version} title endpoints app =
+    let spec = openAPI title version endpoints in
+    run $ listen addr (withDocs spec app)

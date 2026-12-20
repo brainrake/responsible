@@ -25,4 +25,4 @@ getHelloByName name = pure ("Hello, " ++ name ++ "!")
 %runElab exportAPI "api" server
 
 main : IO ()
-main = run $ listen "127.0.0.1:8000" api
+main = devServer "Hello" endpoints api

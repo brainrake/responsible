@@ -3,6 +3,7 @@ module Tests.Conduit
 import Responsible
 import Responsible.Test
 import Data.List
+import Data.String
 import Examples.Conduit.API
 import Examples.Conduit.Server
 import Examples.Conduit.Store
@@ -68,13 +69,20 @@ exercise client = do
     let slug = article.slug
     comment <- success (reader.postComments slug (MkMessage "Nice"))
     let cid = comment.id
-    let spec = openAPI "Conduit" "1.0" endpoints
+    docs <- success (request client Get "/docs")
+    schema <- success (request client Get "/openapi.json")
+    let Right spec = the (Either ClientError JSON) (expectJSON schema) | Left err => die (show err)
     articleProps <- responseProperties spec "/api/articles/{slug}"
     tagsProps <- responseProperties spec "/api/tags"
     draftSchema <- the (IO JSON) (value spec ["paths", "/api/articles", "post", "requestBody", "content",
                                              "application/json", "schema", "properties", "article"])
     runTests
-        [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
+        [ do r <- success (request client Get "/")
+             check "welcome links to docs" (200, True) (r.code, isInfixOf #"href="/docs""# r.body)
+        , check "Swagger UI" (200, Just "text/html; charset=utf-8") (docs.code, lookupHeader "Content-Type" docs.headers)
+        , check "Swagger uses a small integer example" (the (List Nat) [1])
+                !(value articleProps ["article", "properties", "favoritesCount", "examples"])
+        , check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
         , check "literal path takes no argument" "/api/articles/feed?limit=10&offset=0"
                 (url (named endpoints "getFeed") (MkPagination 10 0))
         , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
@@ -214,9 +222,17 @@ checkStore = do
 export
 conduitTests : IO ()
 conduitTests = do
-    runTests [checkStore]
+    let spec = openAPI "Conduit" "1.0" endpoints
+    let root = requestFromTarget Get "/" [] ""
+    runTests
+        [ checkStore
+        , do r <- perform root (withDocs spec (method Get (pure notFound)))
+             check "welcome preserves an explicit root response" 404 r.code
+        , do r <- perform root (withDocs spec (method Post (pure noContent)))
+             check "welcome preserves a method mismatch" 405 r.code
+        ]
     store <- newStore
-    exercise (local (\req => perform req (newContext store Examples.Conduit.Server.api)))
+    exercise (local (\req => perform req (withDocs spec (newContext store Examples.Conduit.Server.api))))
 
 -- Opt in to running the same workflow against a fresh local demo server.
 main : IO ()
