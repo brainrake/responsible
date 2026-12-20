@@ -1,7 +1,7 @@
 module Examples.Conduit.Store
 
 import Network.HTTP.Server
-import Examples.Conduit.Model
+import Examples.Conduit.API
 import Data.IORef
 import Data.List
 import System.Clock

@@ -55,7 +55,7 @@ notes = "notes" </> nat "id" </> GET "lookupNote" (optional (json String 200))
 
 ## Conduit Example
 
-[Models](Examples/Conduit/Model.idr) · [API](Examples/Conduit/API.idr) · [Store](Examples/Conduit/Store.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Tests/Conduit.idr)
+[API and models](Examples/Conduit/API.idr) · [Store](Examples/Conduit/Store.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Tests/Conduit.idr)
 
 ```sh
 idris2 -p contrib -p network -o conduit Examples/Conduit/Server.idr
