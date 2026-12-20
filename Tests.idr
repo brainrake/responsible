@@ -7,6 +7,10 @@ import Language.JSON
 import ContractTests
 import Examples.Conduit.Tests
 
+failing "Can't find an implementation for IsJust"
+    badAddress : NetworkAddress
+    badAddress = "256.0.0.1:80"
+
 failing "Can't find an implementation for Context"
     fabricate : Nat -> Nat
     fabricate n = context Nat
@@ -52,8 +56,17 @@ main = do
     let json = ok (JObject [("msg", JString "hello")])
     let numbers = \s => perform (requestFromTarget Post "/numbers" [("content-type", "Application/JSON; charset=utf-8")] s) api
     let client = localClient (\req => perform req api)
+    let (addr, port) = the NetworkAddress "192.0.2.255:65535"
     runTests
-        [ check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
+        [ check "checked IPv4 literal" ("192.0.2.255", 65535) (show addr, port)
+        , check "runtime IPv4 address" (Just ("0.0.0.0", 1))
+                (map (\(a, p) => (show a, p)) (networkAddressFromString "0.0.0.0:1"))
+        , check "reject malformed addresses and ports" True $
+              all (isNothing . networkAddressFromString)
+                  [ "1.2.3:80", "1.2.3.4.5:80", "1.2..4:80", "1.2.256.4:80", "01.2.3.4:80"
+                  , "1.2.3.4", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:65536", "1.2.3.4:80x"
+                  ]
+        , check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
         , check "group and decode query values"
             (Just
                 [ ("tag", ["a b", "é&"])
