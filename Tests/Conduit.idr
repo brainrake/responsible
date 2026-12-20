@@ -178,9 +178,20 @@ exercise client = do
              checkError "delete article" 404 (guest.article slug)
         ]
 
+checkStore : IO Bool
+checkStore = do
+    store <- newStore
+    response <- perform (requestFromTarget Get "/" [] "") $ newContext store $ do
+        modifyDB { nextId $= S }
+        modifyDB { nextId $= S }
+        db <- readDB
+        pure (ok (show db.nextId))
+    check "both writes are visible within one request" "3" response.body
+
 export
 conduitTests : IO ()
 conduitTests = do
+    runTests [checkStore]
     store <- newStore
     exercise (local (\req => perform req (newContext store Examples.Conduit.Server.api)))
 

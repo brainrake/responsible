@@ -47,11 +47,15 @@ newStore = Memory <$> newIORef (DB 1 [] [])
 
 public export
 0 ConduitEffects : List Error -> Type
-ConduitEffects = Has [Context Store, Context Database, CanIO]
+ConduitEffects = Has [Context Store, CanIO]
 
 export
-db : Context Database e => Database
-db = context Database
+readDB : ConduitEffects e => App e Database
+readDB = let Memory ref = context Store in primIO (readIORef ref)
+
+export
+modifyDB : ConduitEffects e => (Database -> Database) -> App e ()
+modifyDB update = let Memory ref = context Store in primIO (modifyIORef ref update)
 
 viewer : Context (Maybe User) e => Maybe User
 viewer = context (Maybe User)
@@ -82,33 +86,27 @@ now = timestamp <$> primIO (clockTime UTC)
 
 -- Demo only: predictable local tokens and an in-memory equality check, not secure auth.
 export
-authenticate : Request -> Database -> Maybe User
-authenticate req db = do
-    credential <- lookupHeader "Authorization" req.headers
-    find (\u => credential == "Token " ++ u.info.token) db.users
-
-||| Read the database once at the start of a request.
-export
-snapshot : Has [CanIO, Context Store] e => App e Database
-snapshot = let Memory ref = context Store in primIO (readIORef ref)
-
-save : ConduitEffects e => (Database -> Database) -> App e ()
-save update = let Memory ref = context Store in primIO (writeIORef ref (update db))
+authenticate : Has [ConduitEffects, Context Request] e => App e (Maybe User)
+authenticate = case lookupHeader "Authorization" (context Request).headers of
+    Nothing => pure Nothing
+    Just credential => do
+        db <- readDB
+        pure (find (\u => credential == "Token " ++ u.info.token) db.users)
 
 export
 insertUser : ConduitEffects e => User -> App e ()
-insertUser u = save
+insertUser u = modifyDB
     { nextId $= S
     , users $= (u ::)
     }
 
 export
 replaceUser : ConduitEffects e => User -> App e ()
-replaceUser u = save { users $= map (\old => if old.uid == u.uid then u else old) }
+replaceUser u = modifyDB { users $= map (\old => if old.uid == u.uid then u else old) }
 
 export
 insertArticle : ConduitEffects e => Article -> App e ()
-insertArticle a = save
+insertArticle a = modifyDB
     { nextId $= S
     , articles $= (a ::)
     }
@@ -118,27 +116,35 @@ replaceArticle updated = { articles $= map (\a => if a.aid == updated.aid then u
 
 export
 saveArticle : ConduitEffects e => Article -> App e ()
-saveArticle = save . replaceArticle
+saveArticle = modifyDB . replaceArticle
 
 export
 removeArticle : ConduitEffects e => Article -> App e ()
-removeArticle a = save { articles $= filter ((/= a.aid) . Article.aid) }
+removeArticle a = modifyDB { articles $= filter ((/= a.aid) . Article.aid) }
 
 export
 insertComment : ConduitEffects e => Article -> Comment -> App e ()
-insertComment a c = save ({ nextId $= S } . replaceArticle ({ comments $= (c ::) } a))
+insertComment a c = modifyDB ({ nextId $= S } . replaceArticle ({ comments $= (c ::) } a))
 
 export
-byName : Context Database e => String -> Maybe User
-byName name = find (\u => u.info.username == name) db.users
+byName : Database -> String -> Maybe User
+byName db name = find (\u => u.info.username == name) db.users
 
 export
 require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
 
 export
-findArticle : Has [Context Database, Exception Response] e => String -> App e Article
-findArticle slug = require (find ((== slug) . Article.slug) db.articles)
+findUser : Has [ConduitEffects, Exception Response] e => String -> App e User
+findUser name = do
+    db <- readDB
+    require (byName db name)
+
+export
+findArticle : Has [ConduitEffects, Exception Response] e => String -> App e Article
+findArticle slug = do
+    db <- readDB
+    require (find ((== slug) . Article.slug) db.articles)
 
 export
 findComment : Exception Response e => Article -> Nat -> App e Comment
@@ -150,12 +156,14 @@ userProfile u = MkProfile u.info.username u.info.bio u.info.image (maybe False (
 
 public export
 0 Rendering : List Error -> Type
-Rendering = Has [Context Database, Context (Maybe User), Exception Response]
+Rendering = Has [ConduitEffects, Context (Maybe User), Exception Response]
 
 authorProfile : Rendering e => Nat -> App e Profile
-authorProfile uid = case find ((== uid) . User.uid) db.users of
-    Nothing => throw serverError
-    Just u => pure (userProfile u)
+authorProfile uid = do
+    db <- readDB
+    case find ((== uid) . User.uid) db.users of
+        Nothing => throw serverError
+        Just u => pure (userProfile u)
 
 export
 commentInfo : Rendering e => Comment -> App e CommentInfo

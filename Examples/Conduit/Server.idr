@@ -25,6 +25,7 @@ isBlank s = trim s == ""
 
 saveUser : Has [ConduitEffects, Exception Response] e => User -> Bool -> App e UserInfo
 saveUser u fresh = do
+    db <- readDB
     let others = filter ((/= u.uid) . uid) db.users
     when (isBlank u.info.username || isBlank u.info.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
     when (any (\other => other.info.username == u.info.username) others) $ throw (problem 422 "username" "has already been taken")
@@ -37,7 +38,7 @@ membership add key xs = if add then key :: delete key xs else delete key xs
 
 setFollowing : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e Profile
 setFollowing add name = do
-    target <- require (byName name)
+    target <- findUser name
     when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
     let updated = { follows $= membership add target.uid } me
     replaceUser updated
@@ -60,8 +61,7 @@ slugify aid title =
 checkOwner : (Context User e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-setFavorite : Has [ConduitEffects, Context User, Context (Maybe User), Exception Response] e =>
-              Bool -> String -> App e ArticleInfo
+setFavorite : Has [Rendering, Context User] e => Bool -> String -> App e ArticleInfo
 setFavorite add slug = do
     a <- findArticle slug
     let updated = { favorites $= membership add me.uid } a
@@ -76,11 +76,12 @@ server = Server `{endpoints} `{User} `{ConduitEffects}
 hello = pure ("Hello, Http! " ++ (context Request).path)
 
 register (Register name email password) = do
-    let id = db.nextId
+    id <- nextId <$> readDB
     let info = MkUserInfo (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
     saveUser (MkUser id info [] (== password)) True
 
-login (SignIn email password) =
+login (SignIn email password) = do
+    db <- readDB
     case find (\u => u.info.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
         Just u => pure u.info
@@ -97,27 +98,31 @@ editUser (EditUser name email password bio image) =
          } me)
         False
 
-profile name = userProfile <$> require (byName name)
+profile name = userProfile <$> findUser name
 
 follow = setFollowing True
 unfollow = setFollowing False
 
-tags = pure (nub (concatMap (\a => a.content.tagList) db.articles))
+tags = do
+    db <- readDB
+    pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
 listArticles (FilterBy tag author fan limit offset) = do
+    db <- readDB
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
-                         maybe True (\name => map uid (byName name) == Just a.author) author &&
-                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName name)) fan)
+                         maybe True (\name => map uid (byName db name) == Just a.author) author &&
+                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName db name)) fan)
                          db.articles
     page limit offset matches
 
-feed (limit, offset) =
+feed (limit, offset) = do
+    db <- readDB
     page limit offset (filter (\a => elem a.author me.follows) db.articles)
 
 publish draft = do
     content <- validateDraft draft
     time <- now
-    let id = db.nextId
+    id <- nextId <$> readDB
     let a = MkArticle id me.uid (slugify id content.title) content time time [] []
     insertArticle a
     articleInfo a
@@ -163,7 +168,8 @@ addComment (slug, Say body) = do
     a <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
-    let c = MkComment db.nextId me.uid body time time
+    id <- nextId <$> readDB
+    let c = MkComment id me.uid body time time
     insertComment a c
     commentInfo c
 
@@ -189,11 +195,10 @@ deleteComment (slug, id) = do
 %runElab exportAPI "dispatch" server
 
 export
-api : Has [Routing, CanIO, Context Store] e => Application e
+api : Has [Routing, ConduitEffects] e => Application e
 api = do
-    database <- snapshot
-    let user = authenticate (context Request) database
-    header (allowOrigin "*") $ newContext database $ dispatch user
+    user <- authenticate
+    header (allowOrigin "*") $ dispatch user
 
 main : IO ()
 main = do
