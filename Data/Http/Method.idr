@@ -39,7 +39,6 @@ Eq Method where
 export
 methodFromString : String -> Method
 methodFromString str =
-    -- toUppercase
     case str of
         "GET" => Get
         "HEAD" => Head
@@ -50,7 +49,6 @@ methodFromString str =
         "OPTIONS" => Options
         "TRACE" => Trace
         _ => Other str
-
 
 
 ||| Parse an alphanumeric method and its following whitespace.

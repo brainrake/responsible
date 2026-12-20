@@ -45,4 +45,4 @@ idris2 -p contrib -p network -o conduit Examples/Conduit.idr
 ./build/exec/conduit
 ```
 
-**Experimental.** The native server handles one request at a time over plain HTTP. Both examples use demo authentication. Use throwaway data only.
+**Experimental.** The native server handles one request at a time over plain HTTP. Conduit uses demo authentication. Use throwaway data only.

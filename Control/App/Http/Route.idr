@@ -22,6 +22,11 @@ data Route : Type where
 public export
 data NoRoute = MkNoRoute | WrongMethod (List Method)
 
+||| Request context, path state and backtracking for HTTP routes.
+public export
+0 Routing : List Error -> Type
+Routing = Has [Context Request, State Route String, Exception NoRoute]
+
 mergeMiss : NoRoute -> NoRoute -> NoRoute
 mergeMiss MkNoRoute other = other
 mergeMiss other MkNoRoute = other
@@ -95,8 +100,7 @@ within previous part api = do
 
 ||| Match a literal path segment and backtrack if the nested handler misses.
 export
-route : Has [ Context Request, State Route String, Exception NoRoute ] e =>
-    String -> Api e -> Api e
+route : Routing e => String -> Api e -> Api e
 route urlPart api = do
     request <- getRequest
     route <- getRoute
@@ -109,16 +113,14 @@ route urlPart api = do
 
 ||| Try alternatives under a common literal path segment.
 export
-routes : Has [ Context Request, State Route String, Exception NoRoute] e =>
-    String -> List (Api e) -> Api e
+routes : Routing e => String -> List (Api e) -> Api e
 routes str as =
     route str $ concat as
 
 
 ||| Pass one raw path segment to a handler without percent-decoding it.
 export
-param : Has [ Context Request, State Route String, Exception NoRoute] e =>
-    (String -> Api e) -> Api e
+param : Routing e => (String -> Api e) -> Api e
 param f = do
     request <- getRequest
     route <- getRoute

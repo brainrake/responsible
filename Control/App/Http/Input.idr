@@ -37,8 +37,7 @@ jsonBody a handler = do
 
 ||| Decode one path segment, trying the next route if parsing fails.
 export
-capture : Has [Context Request, State Route String, Exception NoRoute] e =>
-          (a : Type) -> FromParam a => (a -> Api e) -> Api e
+capture : Routing e => (a : Type) -> FromParam a => (a -> Api e) -> Api e
 capture a handler = param $ \raw => case fromParam (decodeSegment raw) of
     Nothing => throw MkNoRoute
     Just value => handler value
