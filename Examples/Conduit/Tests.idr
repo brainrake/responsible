@@ -1,11 +1,11 @@
-module Examples.ConduitTests
+module Examples.Conduit.Tests
 
 import Http
 import Control.App.Http.Derive
 import Control.App.Http.Test
 import Data.List
-import Examples.Conduit
-import Examples.ConduitAPI
+import Examples.Conduit.API
+import Examples.Conduit.Server
 import System
 
 success : ClientResult a -> IO a
@@ -163,7 +163,7 @@ export
 conduitTests : IO ()
 conduitTests = do
     store <- newStore
-    exercise (localClient (\req => perform req (newContext store Examples.Conduit.api)))
+    exercise (localClient (\req => perform req (newContext store Examples.Conduit.Server.api)))
 
 -- Opt in to running the same workflow against a fresh local demo server.
 main : IO ()

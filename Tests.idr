@@ -5,7 +5,7 @@ import Control.App.Http.Test
 import Data.IORef
 import Language.JSON
 import ContractTests
-import Examples.ConduitTests
+import Examples.Conduit.Tests
 
 failing "Can't find an implementation for Context"
     fabricate : Nat -> Nat

@@ -1,8 +1,8 @@
-module Examples.ConduitAPI
+module Examples.Conduit.API
 
 import Http
 import Control.App.Http.Derive
-import public Examples.ConduitModel
+import public Examples.Conduit.Model
 
 %language ElabReflection
 

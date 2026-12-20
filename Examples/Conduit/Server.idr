@@ -1,8 +1,8 @@
-module Examples.Conduit
+module Examples.Conduit.Server
 
 import Http
 import Control.App.Http.Derive
-import Examples.ConduitAPI
+import Examples.Conduit.API
 import Data.IORef
 import Data.List
 import Data.String
@@ -80,7 +80,7 @@ record View where
     now : String
 
 0 Needs : List Error -> Type
-Needs e = Has [Context View, Context Request, PrimIO, Exception Response] e
+Needs e = Has [Context View, Context Request, CanIO, Exception Response] e
 
 view : Context View e => View
 view = context View
@@ -123,7 +123,7 @@ authenticate req db = do
     credential <- lookupHeader "Authorization" req.headers
     find (\u => credential == "Token " ++ u.token) db.users
 
-save : PrimIO e => View -> Database -> App e ()
+save : CanIO e => View -> Database -> App e ()
 save v db = primIO (writeIORef v.store db)
 
 replaceUser : Database -> User -> Database
@@ -168,7 +168,7 @@ slugify aid title =
     clean : Char -> Char
     clean c = if isAlphaNum c && ord c < 128 then c else ' '
 
-saveArticle : PrimIO e => View -> Article -> App e ()
+saveArticle : CanIO e => View -> Article -> App e ()
 saveArticle v updated =
     save v
         ({ articles $= map (\a => if a.aid == updated.aid then updated else a) } v.db)
@@ -194,131 +194,128 @@ page v limit offset matches = do
     articles <- traverse (articleInfo v) (take limit (drop offset matches))
     pure (MkArticlePage articles (length matches))
 
-namespace Handlers
-    %runElab declareHandlers `{contract} `{User} `{Needs}
+%runElab declareHandlers `{contract} `{User} `{Needs}
 
-    hello = pure ("Hello, Http! " ++ (context Request).path)
+hello = pure ("Hello, Http! " ++ (context Request).path)
 
-    register (Register name email password) =
-        saveUser view (MkUser view.db.nextId (trim name) (toLower (trim email)) Nothing Nothing []
-                         ("demo-" ++ show view.db.nextId) (== password)) True
+register (Register name email password) =
+    saveUser view (MkUser view.db.nextId (trim name) (toLower (trim email)) Nothing Nothing []
+                     ("demo-" ++ show view.db.nextId) (== password)) True
 
-    login (SignIn email password) =
-        case find (\u => u.email == toLower (trim email) && u.accepts password) view.db.users of
-            Nothing => throw (problem 401 "email or password" "is invalid")
-            Just u => pure (userInfo u)
+login (SignIn email password) =
+    case find (\u => u.email == toLower (trim email) && u.accepts password) view.db.users of
+        Nothing => throw (problem 401 "email or password" "is invalid")
+        Just u => pure (userInfo u)
 
-    currentUser = pure (userInfo me)
+currentUser = pure (userInfo me)
 
-    editUser (EditUser name email password bio image) =
-        saveUser view
-            ({ username := trim (fromMaybe me.username name)
-             , email := toLower (trim (fromMaybe me.email email))
-             , accepts := maybe me.accepts (\p => (== p)) password
-             , bio := fromMaybe me.bio bio
-             , image := fromMaybe me.image image
-             } me)
-            False
+editUser (EditUser name email password bio image) =
+    saveUser view
+        ({ username := trim (fromMaybe me.username name)
+         , email := toLower (trim (fromMaybe me.email email))
+         , accepts := maybe me.accepts (\p => (== p)) password
+         , bio := fromMaybe me.bio bio
+         , image := fromMaybe me.image image
+         } me)
+        False
 
-    profile name = userProfile view <$> require (byName view.db name)
+profile name = userProfile view <$> require (byName view.db name)
 
-    follow = setFollowing True
-    unfollow = setFollowing False
-    legacyProfile = Handlers.profile
-    legacyFollow = setFollowing True
-    legacyUnfollow = setFollowing False
+follow = setFollowing True
+unfollow = setFollowing False
+legacyProfile = Server.profile
+legacyFollow = setFollowing True
+legacyUnfollow = setFollowing False
 
-    tags = pure (nub (concatMap Article.tags view.db.articles))
+tags = pure (nub (concatMap Article.tags view.db.articles))
 
-    listArticles (FilterBy tag author fan limit offset) = do
-        let matches = filter (\a => maybe True (\t => elem t a.tags) tag &&
-                             maybe True (\name => map uid (byName view.db name) == Just a.author) author &&
-                             maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName view.db name)) fan)
-                             view.db.articles
-        page view limit offset matches
+listArticles (FilterBy tag author fan limit offset) = do
+    let matches = filter (\a => maybe True (\t => elem t a.tags) tag &&
+                         maybe True (\name => map uid (byName view.db name) == Just a.author) author &&
+                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName view.db name)) fan)
+                         view.db.articles
+    page view limit offset matches
 
-    feed (limit, offset) =
-        page view limit offset (filter (\a => elem a.author me.follows) view.db.articles)
+feed (limit, offset) =
+    page view limit offset (filter (\a => elem a.author me.follows) view.db.articles)
 
-    publish (Publish title desc body tags) = do
-        when (any isBlank (title :: desc :: body :: tags)) $ throw (invalid "Article fields cannot be blank")
-        let a = MkArticle view.db.nextId me.uid (slugify view.db.nextId title) title desc body (nub tags) view.now view.now [] []
-        save view
-            ({ nextId $= S
-             , articles $= (a ::)
-             } view.db)
-        articleInfo view a
+publish (Publish title desc body tags) = do
+    when (any isBlank (title :: desc :: body :: tags)) $ throw (invalid "Article fields cannot be blank")
+    let a = MkArticle view.db.nextId me.uid (slugify view.db.nextId title) title desc body (nub tags) view.now view.now [] []
+    save view
+        ({ nextId $= S
+         , articles $= (a ::)
+         } view.db)
+    articleInfo view a
 
-    article slug = findArticle view slug >>= articleInfo view
+article slug = findArticle view slug >>= articleInfo view
 
-    editArticle (slug, EditArticle title desc body tags) = do
-        a <- findArticle view slug
-        checkOwner a.author
-        let name = fromMaybe a.title title
-        let updated =
-                { title := name
-                , slug := slugify a.aid name
-                , description := fromMaybe a.description desc
-                , body := fromMaybe a.body body
-                , tags := nub (fromMaybe a.tags tags)
-                , updatedAt := view.now
-                } a
-        when (any isBlank (updated.title :: updated.description :: updated.body :: updated.tags)) $
-            throw (invalid "Article fields cannot be blank")
-        saveArticle view updated
-        articleInfo view updated
+editArticle (slug, EditArticle title desc body tags) = do
+    a <- findArticle view slug
+    checkOwner a.author
+    let name = fromMaybe a.title title
+    let updated =
+            { title := name
+            , slug := slugify a.aid name
+            , description := fromMaybe a.description desc
+            , body := fromMaybe a.body body
+            , tags := nub (fromMaybe a.tags tags)
+            , updatedAt := view.now
+            } a
+    when (any isBlank (updated.title :: updated.description :: updated.body :: updated.tags)) $
+        throw (invalid "Article fields cannot be blank")
+    saveArticle view updated
+    articleInfo view updated
 
-    deleteArticle slug = do
-        a <- findArticle view slug
-        checkOwner a.author
-        save view ({ articles $= filter ((/= slug) . Article.slug) } view.db)
+deleteArticle slug = do
+    a <- findArticle view slug
+    checkOwner a.author
+    save view ({ articles $= filter ((/= slug) . Article.slug) } view.db)
 
-    favorite = setFavorite True
-    unfavorite = setFavorite False
+favorite = setFavorite True
+unfavorite = setFavorite False
 
-    comments slug = do
-        a <- findArticle view slug
-        traverse (commentInfo view) a.comments
+comments slug = do
+    a <- findArticle view slug
+    traverse (commentInfo view) a.comments
 
-    comment (slug, id) = do
-        a <- findArticle view slug
-        c <- findComment a id
-        commentInfo view c
+comment (slug, id) = do
+    a <- findArticle view slug
+    c <- findComment a id
+    commentInfo view c
 
-    addComment (slug, Say body) = do
-        a <- findArticle view slug
-        when (isBlank body) $ throw (invalid "Comment cannot be blank")
-        let c = MkComment view.db.nextId me.uid body view.now view.now
-        saveArticle
-            ({ db->nextId $= S } view)
-            ({ comments $= (c ::) } a)
-        commentInfo view c
+addComment (slug, Say body) = do
+    a <- findArticle view slug
+    when (isBlank body) $ throw (invalid "Comment cannot be blank")
+    let c = MkComment view.db.nextId me.uid body view.now view.now
+    saveArticle
+        ({ db->nextId $= S } view)
+        ({ comments $= (c ::) } a)
+    commentInfo view c
 
-    editComment (slug, (id, Say body)) = do
-        a <- findArticle view slug
-        c <- findComment a id
-        checkOwner c.author
-        when (isBlank body) $ throw (invalid "Comment cannot be blank")
-        let updated =
-                { body := body
-                , updatedAt := view.now
-                } c
-        saveArticle view
-            ({ comments $= map (\x => if x.cid == id then updated else x) } a)
-        commentInfo view updated
+editComment (slug, (id, Say body)) = do
+    a <- findArticle view slug
+    c <- findComment a id
+    checkOwner c.author
+    when (isBlank body) $ throw (invalid "Comment cannot be blank")
+    let updated =
+            { body := body
+            , updatedAt := view.now
+            } c
+    saveArticle view
+        ({ comments $= map (\x => if x.cid == id then updated else x) } a)
+    commentInfo view updated
 
-    deleteComment (slug, id) = do
-        a <- findArticle view slug
-        c <- findComment a id
-        checkOwner c.author
-        saveArticle view ({ comments $= filter ((/= id) . cid) } a)
+deleteComment (slug, id) = do
+    a <- findArticle view slug
+    c <- findComment a id
+    checkOwner c.author
+    saveArticle view ({ comments $= filter ((/= id) . cid) } a)
 
-    export
-    dispatch : Needs e => Has [State Route String, Exception NoRoute] e => Maybe User -> Api e
-    dispatch viewer = serve viewer (%runElab bindAPI `{contract})
+%runElab exportAPIWith "dispatch" `{contract} `{User} `{Needs}
 
 export
-api : Has [Context Request, State Route String, Exception NoRoute, HasErr AppHasIO, Context Store] e => Api e
+api : Has [Routing, CanIO, Context Store] e => Api e
 api = do
     Memory ref <- getContext Store
     db <- primIO (readIORef ref)

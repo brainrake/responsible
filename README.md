@@ -42,10 +42,12 @@ notes = group "notes"
 
 ## Conduit
 
-[Models](Examples/ConduitModel.idr) · [Contract](Examples/ConduitAPI.idr) · [Handlers](Examples/Conduit.idr) · [Client tests](Examples/ConduitTests.idr)
+[Models](Examples/Conduit/Model.idr) · [Contract](Examples/Conduit/API.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Examples/Conduit/Tests.idr)
+
+`declareHandlers` and `exportAPIWith` generate a dispatcher that takes `Maybe User`. Only protected handlers receive `Context User`.
 
 ```sh
-idris2 -p contrib -p network -o conduit Examples/Conduit.idr
+idris2 -p contrib -p network -o conduit Examples/Conduit/Server.idr
 ./build/exec/conduit
 ```
 

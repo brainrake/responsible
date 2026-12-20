@@ -1,4 +1,4 @@
-module Examples.ConduitModel
+module Examples.Conduit.Model
 
 import Data.Http.DeriveJSON
 import Data.Http.DeriveQuery
