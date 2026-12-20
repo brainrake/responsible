@@ -84,6 +84,8 @@ exercise client = do
              check "invalid limit is not a default" 400 r.code
         , do r <- success (request client Get "/api/articles?tag=a&tag=b")
              check "repeated optional query field" 400 r.code
+        , check "creation uses one timestamp per item" (article.createdAt, comment.createdAt)
+                (article.updatedAt, comment.updatedAt)
         , check "published article" ("Hello Idris", ["idris"], "alice")
                 (article.title, article.tagList, article.author.username)
         , checkArticleWire client slug
@@ -170,6 +172,8 @@ exercise client = do
              checkError "delete comment" 404 (guest.comment (slug, cid))
         , do cs <- success (guest.comments slug)
              check "deleted comment leaves an empty list" 0 (length cs)
+        , do p <- success (reader.unfollow "alice")
+             check "unfollow returns the updated profile" False p.following
         , do success (author.deleteArticle slug)
              checkError "delete article" 404 (guest.article slug)
         ]

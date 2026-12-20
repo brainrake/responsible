@@ -46,12 +46,15 @@ newStore : IO Store
 newStore = Memory <$> newIORef (DB 1 [] [])
 
 public export
-record View where
-    constructor Viewing
-    store : Store
-    db : Database
-    viewer : Maybe User
-    now : String
+0 ConduitEffects : List Error -> Type
+ConduitEffects = Has [Context Store, Context Database, CanIO]
+
+export
+db : Context Database e => Database
+db = context Database
+
+viewer : Context (Maybe User) e => Maybe User
+viewer = context (Maybe User)
 
 -- UTC from Unix time, using the March-based Gregorian civil_from_days algorithm.
 timestamp : Clock UTC -> String
@@ -73,101 +76,104 @@ timestamp clock =
     pad : Nat -> Integer -> String
     pad n x = pack (replicate (n `minus` length (show x)) '0') ++ show x
 
+export
+now : CanIO e => App e String
+now = timestamp <$> primIO (clockTime UTC)
+
 -- Demo only: predictable local tokens and an in-memory equality check, not secure auth.
+export
 authenticate : Request -> Database -> Maybe User
 authenticate req db = do
     credential <- lookupHeader "Authorization" req.headers
     find (\u => credential == "Token " ++ u.info.token) db.users
 
-||| Read the database, viewer and timestamp once per request.
+||| Read the database once at the start of a request.
 export
-loadView : Has [CanIO, Context Store, Context Request] e => App e View
-loadView = do
-    let store@(Memory ref) = context Store
-    db <- primIO (readIORef ref)
-    now <- primIO (clockTime UTC)
-    pure (Viewing store db (authenticate (context Request) db) (timestamp now))
+snapshot : Has [CanIO, Context Store] e => App e Database
+snapshot = let Memory ref = context Store in primIO (readIORef ref)
 
-save : CanIO e => View -> Database -> App e ()
-save v db = let Memory ref = v.store in primIO (writeIORef ref db)
+save : ConduitEffects e => (Database -> Database) -> App e ()
+save update = let Memory ref = context Store in primIO (writeIORef ref (update db))
 
 export
-insertUser : CanIO e => View -> User -> App e ()
-insertUser v u = save v
-    ({ nextId $= S
-     , users $= (u ::)
-     } v.db)
+insertUser : ConduitEffects e => User -> App e ()
+insertUser u = save
+    { nextId $= S
+    , users $= (u ::)
+    }
 
 export
-replaceUser : CanIO e => View -> User -> App e ()
-replaceUser v u = save v
-    ({ users $= map (\old => if old.uid == u.uid then u else old) } v.db)
+replaceUser : ConduitEffects e => User -> App e ()
+replaceUser u = save { users $= map (\old => if old.uid == u.uid then u else old) }
 
 export
-insertArticle : CanIO e => View -> Article -> App e ()
-insertArticle v a = save v
-    ({ nextId $= S
-     , articles $= (a ::)
-     } v.db)
+insertArticle : ConduitEffects e => Article -> App e ()
+insertArticle a = save
+    { nextId $= S
+    , articles $= (a ::)
+    }
+
+replaceArticle : Article -> Database -> Database
+replaceArticle updated = { articles $= map (\a => if a.aid == updated.aid then updated else a) }
 
 export
-saveArticle : CanIO e => View -> Article -> App e ()
-saveArticle v updated =
-    save v
-        ({ articles $= map (\a => if a.aid == updated.aid then updated else a) } v.db)
+saveArticle : ConduitEffects e => Article -> App e ()
+saveArticle = save . replaceArticle
 
 export
-removeArticle : CanIO e => View -> Article -> App e ()
-removeArticle v a = save v ({ articles $= filter ((/= a.aid) . Article.aid) } v.db)
+removeArticle : ConduitEffects e => Article -> App e ()
+removeArticle a = save { articles $= filter ((/= a.aid) . Article.aid) }
 
 export
-insertComment : CanIO e => View -> Article -> Comment -> App e ()
-insertComment v a c = saveArticle
-    ({ db->nextId $= S } v)
-    ({ comments $= (c ::) } a)
+insertComment : ConduitEffects e => Article -> Comment -> App e ()
+insertComment a c = save ({ nextId $= S } . replaceArticle ({ comments $= (c ::) } a))
 
 export
-byName : Database -> String -> Maybe User
-byName db name = find (\u => u.info.username == name) db.users
+byName : Context Database e => String -> Maybe User
+byName name = find (\u => u.info.username == name) db.users
 
 export
 require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
 
 export
-findArticle : Exception Response e => View -> String -> App e Article
-findArticle v slug = require (find ((== slug) . Article.slug) v.db.articles)
+findArticle : Has [Context Database, Exception Response] e => String -> App e Article
+findArticle slug = require (find ((== slug) . Article.slug) db.articles)
 
 export
 findComment : Exception Response e => Article -> Nat -> App e Comment
 findComment a id = require (find ((== id) . cid) a.comments)
 
 export
-userProfile : View -> User -> Profile
-userProfile v u = MkProfile u.info.username u.info.bio u.info.image (maybe False (elem u.uid . follows) v.viewer)
+userProfile : Context (Maybe User) e => User -> Profile
+userProfile u = MkProfile u.info.username u.info.bio u.info.image (maybe False (elem u.uid . follows) viewer)
 
-authorProfile : Exception Response e => View -> Nat -> App e Profile
-authorProfile v uid = case find ((== uid) . User.uid) v.db.users of
+public export
+0 Rendering : List Error -> Type
+Rendering = Has [Context Database, Context (Maybe User), Exception Response]
+
+authorProfile : Rendering e => Nat -> App e Profile
+authorProfile uid = case find ((== uid) . User.uid) db.users of
     Nothing => throw serverError
-    Just u => pure (userProfile v u)
+    Just u => pure (userProfile u)
 
 export
-commentInfo : Exception Response e => View -> Comment -> App e CommentInfo
-commentInfo v c = do
-    author <- authorProfile v c.author
+commentInfo : Rendering e => Comment -> App e CommentInfo
+commentInfo c = do
+    author <- authorProfile c.author
     pure (MkCommentInfo c.cid c.body c.createdAt c.updatedAt author)
 
 export
-articleInfo : Exception Response e => View -> Article -> App e ArticleInfo
-articleInfo v a = do
-    author <- authorProfile v a.author
-    let favorited = maybe False (\u => elem u.uid a.favorites) v.viewer
+articleInfo : Rendering e => Article -> App e ArticleInfo
+articleInfo a = do
+    author <- authorProfile a.author
+    let favorited = maybe False (\u => elem u.uid a.favorites) viewer
     let Publish title desc body tags = a.content
     pure (MkArticleInfo a.slug title desc body tags a.createdAt a.updatedAt
                         favorited (length a.favorites) author)
 
 export
-page : Exception Response e => View -> Nat -> Nat -> List Article -> App e ArticlePage
-page v limit offset matches = do
-    articles <- traverse (articleInfo v) (take limit (drop offset matches))
+page : Rendering e => Nat -> Nat -> List Article -> App e ArticlePage
+page limit offset matches = do
+    articles <- traverse articleInfo (take limit (drop offset matches))
     pure (MkArticlePage articles (length matches))

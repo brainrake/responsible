@@ -11,12 +11,6 @@ import Data.String
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
-0 ConduitEffects : List Error -> Type
-ConduitEffects = Has [Context View, CanIO]
-
-view : Context View e => View
-view = context View
-
 me : Context User e => User
 me = context User
 
@@ -29,13 +23,13 @@ invalid = problem 422 "body"
 isBlank : String -> Bool
 isBlank s = trim s == ""
 
-saveUser : Has [CanIO, Exception Response] e => View -> User -> Bool -> App e UserInfo
-saveUser v u fresh = do
-    let others = filter ((/= u.uid) . uid) v.db.users
+saveUser : Has [ConduitEffects, Exception Response] e => User -> Bool -> App e UserInfo
+saveUser u fresh = do
+    let others = filter ((/= u.uid) . uid) db.users
     when (isBlank u.info.username || isBlank u.info.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
     when (any (\other => other.info.username == u.info.username) others) $ throw (problem 422 "username" "has already been taken")
     when (any (\other => other.info.email == u.info.email) others) $ throw (problem 422 "email" "has already been taken")
-    if fresh then insertUser v u else replaceUser v u
+    if fresh then insertUser u else replaceUser u
     pure u.info
 
 membership : Bool -> Nat -> List Nat -> List Nat
@@ -43,11 +37,11 @@ membership add key xs = if add then key :: delete key xs else delete key xs
 
 setFollowing : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e Profile
 setFollowing add name = do
-    target <- require (byName view.db name)
+    target <- require (byName name)
     when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
     let updated = { follows $= membership add target.uid } me
-    replaceUser view updated
-    pure (userProfile ({ viewer := Just updated } view) target)
+    replaceUser updated
+    newContext (Just updated) $ pure (userProfile target)
 
 validateDraft : Exception Response e => Draft -> App e Draft
 validateDraft draft = do
@@ -66,12 +60,13 @@ slugify aid title =
 checkOwner : (Context User e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-setFavorite : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e ArticleInfo
+setFavorite : Has [ConduitEffects, Context User, Context (Maybe User), Exception Response] e =>
+              Bool -> String -> App e ArticleInfo
 setFavorite add slug = do
-    a <- findArticle view slug
+    a <- findArticle slug
     let updated = { favorites $= membership add me.uid } a
-    saveArticle view updated
-    articleInfo view updated
+    saveArticle updated
+    articleInfo updated
 
 server : ServerSpec
 server = Server `{endpoints} `{User} `{ConduitEffects}
@@ -81,19 +76,19 @@ server = Server `{endpoints} `{User} `{ConduitEffects}
 hello = pure ("Hello, Http! " ++ (context Request).path)
 
 register (Register name email password) = do
-    let id = view.db.nextId
+    let id = db.nextId
     let info = MkUserInfo (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
-    saveUser view (MkUser id info [] (== password)) True
+    saveUser (MkUser id info [] (== password)) True
 
 login (SignIn email password) =
-    case find (\u => u.info.email == toLower (trim email) && u.accepts password) view.db.users of
+    case find (\u => u.info.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
         Just u => pure u.info
 
 currentUser = pure me.info
 
 editUser (EditUser name email password bio image) =
-    saveUser view
+    saveUser
         ({ info->username := trim (fromMaybe me.info.username name)
          , info->email := toLower (trim (fromMaybe me.info.email email))
          , accepts := maybe me.accepts (\p => (== p)) password
@@ -102,34 +97,35 @@ editUser (EditUser name email password bio image) =
          } me)
         False
 
-profile name = userProfile view <$> require (byName view.db name)
+profile name = userProfile <$> require (byName name)
 
 follow = setFollowing True
 unfollow = setFollowing False
 
-tags = pure (nub (concatMap (\a => a.content.tagList) view.db.articles))
+tags = pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
 listArticles (FilterBy tag author fan limit offset) = do
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
-                         maybe True (\name => map uid (byName view.db name) == Just a.author) author &&
-                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName view.db name)) fan)
-                         view.db.articles
-    page view limit offset matches
+                         maybe True (\name => map uid (byName name) == Just a.author) author &&
+                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName name)) fan)
+                         db.articles
+    page limit offset matches
 
 feed (limit, offset) =
-    page view limit offset (filter (\a => elem a.author me.follows) view.db.articles)
+    page limit offset (filter (\a => elem a.author me.follows) db.articles)
 
 publish draft = do
     content <- validateDraft draft
-    let id = view.db.nextId
-    let a = MkArticle id me.uid (slugify id content.title) content view.now view.now [] []
-    insertArticle view a
-    articleInfo view a
+    time <- now
+    let id = db.nextId
+    let a = MkArticle id me.uid (slugify id content.title) content time time [] []
+    insertArticle a
+    articleInfo a
 
-article slug = findArticle view slug >>= articleInfo view
+article slug = findArticle slug >>= articleInfo
 
 editArticle (slug, EditArticle title desc body tags) = do
-    a <- findArticle view slug
+    a <- findArticle slug
     checkOwner a.author
     content <- validateDraft
         ({ title := fromMaybe a.content.title title
@@ -137,64 +133,67 @@ editArticle (slug, EditArticle title desc body tags) = do
          , body := fromMaybe a.content.body body
          , tagList := fromMaybe a.content.tagList tags
          } a.content)
+    time <- now
     let updated =
             { content := content
             , slug := slugify a.aid content.title
-            , updatedAt := view.now
+            , updatedAt := time
             } a
-    saveArticle view updated
-    articleInfo view updated
+    saveArticle updated
+    articleInfo updated
 
 deleteArticle slug = do
-    a <- findArticle view slug
+    a <- findArticle slug
     checkOwner a.author
-    removeArticle view a
+    removeArticle a
 
 favorite = setFavorite True
 unfavorite = setFavorite False
 
 comments slug = do
-    a <- findArticle view slug
-    traverse (commentInfo view) a.comments
+    a <- findArticle slug
+    traverse commentInfo a.comments
 
 comment (slug, id) = do
-    a <- findArticle view slug
+    a <- findArticle slug
     c <- findComment a id
-    commentInfo view c
+    commentInfo c
 
 addComment (slug, Say body) = do
-    a <- findArticle view slug
+    a <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
-    let c = MkComment view.db.nextId me.uid body view.now view.now
-    insertComment view a c
-    commentInfo view c
+    time <- now
+    let c = MkComment db.nextId me.uid body time time
+    insertComment a c
+    commentInfo c
 
 editComment (slug, (id, Say body)) = do
-    a <- findArticle view slug
+    a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
+    time <- now
     let updated =
             { body := body
-            , updatedAt := view.now
+            , updatedAt := time
             } c
-    saveArticle view
-        ({ comments $= map (\x => if x.cid == id then updated else x) } a)
-    commentInfo view updated
+    saveArticle ({ comments $= map (\x => if x.cid == id then updated else x) } a)
+    commentInfo updated
 
 deleteComment (slug, id) = do
-    a <- findArticle view slug
+    a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
-    saveArticle view ({ comments $= filter ((/= id) . cid) } a)
+    saveArticle ({ comments $= filter ((/= id) . cid) } a)
 
 %runElab exportAPI "dispatch" server
 
 export
 api : Has [Routing, CanIO, Context Store] e => Application e
 api = do
-    v <- loadView
-    header (allowOrigin "*") $ newContext v $ dispatch v.viewer
+    database <- snapshot
+    let user = authenticate (context Request) database
+    header (allowOrigin "*") $ newContext database $ dispatch user
 
 main : IO ()
 main = do
