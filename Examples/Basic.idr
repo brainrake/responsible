@@ -1,13 +1,14 @@
-module Examples.HelloX
+module Examples.Basic
 
-import Http
+import Network.HTTP
 
+export
+basic : Routing e => Application e
+basic = with Network.HTTP.Route.get do
+    routes "hello"
+        [ get $ pure (ok "Hello, Http!")
+        , capture String $ \name => get $ pure (ok ("Hello, " ++ name ++ "!"))
+        ]
 
 main : IO ()
-main = with Control.App.Http.Route.get do
-    run $ devServer "127.0.0.1:8000" $
-        routes "hello" 
-            [ get $ pure $ ok "Hello, Http!"
-            , param $ \name => 
-                get $ pure $ ok $ "Hello, " ++ name ++ "!"
-            ]         
+main = run $ listen "127.0.0.1:8000" basic

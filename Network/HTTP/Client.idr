@@ -1,0 +1,100 @@
+module Network.HTTP.Client
+
+import public Network.HTTP.Types
+import public Network.Address
+import public Data.JSON
+import Network.HTTP.Wire
+import Data.String
+
+||| A request, transport, status or JSON decoding failure.
+public export
+data ClientError = InvalidRequest String | TransportError String
+                 | UnexpectedStatus Response | InvalidJSON DecodeError
+
+export
+Show ClientError where
+    show (InvalidRequest msg) = "Invalid request: " ++ msg
+    show (TransportError msg) = "HTTP transport: " ++ msg
+    show (UnexpectedStatus r) = "HTTP " ++ show r.code
+    show (InvalidJSON err) = "JSON response: " ++ show err
+
+||| The result of a client call, including possible failures.
+public export
+Result : Type -> Type
+Result a = IO (Either ClientError a)
+
+||| An HTTP transport with a base path and default headers.
+export
+record Client where
+    constructor MkClient
+    transport : Method -> String -> Headers -> String -> IO (Either String Response)
+    basePath : String
+    defaults : Headers
+
+||| Connect over plain HTTP to an IPv4 address and port.
+export
+http : NetworkAddress -> Client
+http address = MkClient (exchange address) "" []
+
+||| Send requests to an in-memory handler without opening a socket.
+export
+local : (Request -> IO Response) -> Client
+local handle = MkClient dispatch "" []
+  where
+    dispatch : Method -> String -> Headers -> String -> IO (Either String Response)
+    dispatch m path hs body = Right <$> handle (requestFromTarget m path hs body)
+
+||| Set a default header on a copy of the client.
+export
+withHeader : Header -> Client -> Client
+withHeader h = { defaults $= setHeader h }
+
+||| Set a literal prefix for request paths, without a trailing slash.
+export
+withBasePath : String -> Client -> Client
+withBasePath path = { basePath := path }
+
+||| Send a text body and return the response regardless of status.
+export
+requestBody : Client -> Method -> String -> String -> Result Response
+requestBody client verb path body = do
+    let target = client.basePath ++ path
+    let True = isPrefixOf "/" target && all (\c => c > ' ' && ord c < 127 && c /= '#') (unpack target)
+        | False => pure (Left (InvalidRequest "expected an encoded path starting with /"))
+    let True = validHeader (show verb, "") && all allowed client.defaults
+        | False => pure (Left (InvalidRequest "invalid method or reserved/invalid header"))
+    result <- client.transport verb target client.defaults body
+    pure $ case result of
+        Left msg => Left (TransportError msg)
+        Right r => Right r
+  where
+    allowed : Header -> Bool
+    allowed h = validHeader h && not (elem (toLower (fst h))
+        ["host", "connection", "content-length", "transfer-encoding", "expect"])
+
+||| Send a request with an empty body.
+export
+request : Client -> Method -> String -> Result Response
+request client verb path = requestBody client verb path ""
+
+||| Encode the body as JSON and set its content type.
+export
+sendJSON : ToJSON a => Client -> Method -> String -> a -> Result Response
+sendJSON client verb path value =
+    requestBody (withHeader ("Content-Type", "application/json") client) verb path (show (toJSON value))
+
+||| Decode a 2xx response as JSON or report the unexpected status.
+export
+expectJSON : FromJSON a => Response -> Either ClientError a
+expectJSON r =
+    if r.code < 200 || r.code >= 300 then Left (UnexpectedStatus r)
+    else case decodeJSON r.body of
+        Left err => Left (InvalidJSON err)
+        Right x => Right x
+
+||| Request JSON with GET and decode a successful response.
+export
+getJSON : FromJSON a => Client -> String -> Result a
+getJSON client path = do
+    result <- request (withHeader ("Accept", "application/json") client) Get path
+    pure (result >>= expectJSON)

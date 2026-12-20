@@ -1,48 +1,9 @@
 # Responsible
 
-Describe an HTTP API once in Idris 2. Use the same contract for server handlers, a typed client, URLs and OpenAPI 3.1.
+One Idris 2 HTTP API description for typed handlers, clients, URLs and OpenAPI 3.1.
 
-[API reference](https://brainrake.github.io/responsible/) · Build locally with `idris2 --mkdoc responsible.ipkg`.
+[Docs](https://brainrake.github.io/responsible/) · [Hello](Examples/HelloAPI.idr) · [Conduit](Examples/Conduit/API.idr)
 
-## Quick start
+`nix build` builds, tests and generates docs on x86_64 Linux.
 
-On x86_64 Linux, `nix build -L` builds the library, runs the tests and generates `result/docs`.
-
-Without Nix, use Idris 2 (tested with 0.8.0), `contrib` and `network`.
-
-```sh
-./test.sh   # Run the in-memory tests
-./run.sh    # Build and start Hello
-```
-
-Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port printed by the server. [Hello](Examples/Hello.idr) shows how to write routes without reflection.
-
-## Shared contract
-
-```idris
-module Notes
-
-import Http
-import Control.App.Http.Derive
-%language ElabReflection
-
-public export
-notes : API
-notes = group "notes"
-    [ GET "lookupNote" (nat "id") (optional (jsonOutput String 200)) ]
-
-%runElab deriveAPI "Notes" `{notes}
-```
-
-`(connectNotes client).lookupNote 42` calls `GET /notes/42` and returns `ClientResult (Maybe String)`. A 404 becomes `Right Nothing`. See [ContractTests.idr](ContractTests.idr) for the matching server and `openAPI "Notes" "1.0" notes` for the API document.
-
-## Conduit
-
-[Models](Examples/ConduitModel.idr) · [Contract](Examples/ConduitAPI.idr) · [Handlers](Examples/Conduit.idr) · [Client tests](Examples/ConduitTests.idr)
-
-```sh
-idris2 -p contrib -p network -o conduit Examples/Conduit.idr
-./build/exec/conduit
-```
-
-**Experimental.** The native server handles one request at a time over plain HTTP. Both examples use demo authentication. Use throwaway data only.
+Experimental: plain HTTP, one request at a time. Conduit authentication is for demos only.
