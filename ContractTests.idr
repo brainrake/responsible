@@ -48,12 +48,13 @@ spec = group "notes"
 Principal : Type
 Principal = String
 
-0 Needs : List Error -> Type
-Needs e = Context Request e
+0 NoEffects : List Error -> Type
+NoEffects = Has []
 
 namespace Server
-    %runElab declareHandlers `{spec} `{Principal} `{Needs}
+    %runElab declareHandlers `{spec} `{Principal} `{NoEffects}
 
+    searchNotes (Find "") = throw (badRequest (context Request).path)
     searchNotes (Find term) = pure term
 
     lookupNote n = pure (if n == 1 then Just "first" else Nothing)
@@ -62,10 +63,10 @@ namespace Server
 
     export
     runAPI : Routing e => Maybe String -> Api e
-    runAPI viewer = serve viewer (%runElab bindAPI `{spec})
+    runAPI viewer = respond (serve viewer (%runElab bindAPI `{spec}))
 
 failing "Can't find an implementation for Context"
-    leak : Needs e => Handler Principal e (named ContractTests.spec "searchNotes")
+    leak : Has [Context Request, Exception Response] e => Handler Principal e (named ContractTests.spec "searchNotes")
     leak (Find term) = pure (context Principal ++ term)
 
 
@@ -118,6 +119,8 @@ contractTests = do
              check "text status and body" (202, "hello") (response.code, response.body)
         , do Right text <- notes.searchNotes (Find "A + B & café") | Left err => check "search" "success" (show err)
              check "single required query field round trip" "A + B & café" text
+        , do Right r <- request client Get "/notes/search?term=" | Left err => check "empty query" "success" (show err)
+             check "handler can throw a response with the request path" (400, "/notes/search") (r.code, r.body)
         , do Right r <- request client Get "/notes/search" | Left err => check "missing query" "success" (show err)
              check "missing required query field" 400 r.code
         , do Right r <- request client Get "/notes/search?term=x&term=y" | Left err => check "repeated query" "success" (show err)

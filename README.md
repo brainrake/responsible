@@ -51,7 +51,7 @@ notes = group "notes"
 
 [Models](Examples/Conduit/Model.idr) · [Contract](Examples/Conduit/API.idr) · [Store](Examples/Conduit/Store.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Examples/Conduit/Tests.idr)
 
-Conduit's `Handlers` spec generates a dispatcher that takes `Maybe User`. Only protected handlers receive `Context User`.
+Generated handlers can read `context Request` and throw a `Response`. Conduit adds `Context View` and `CanIO` via `ConduitEffects`. Its dispatcher takes `Maybe User`; only protected handlers receive `Context User`.
 
 ```sh
 idris2 -p contrib -p network -o conduit Examples/Conduit/Server.idr

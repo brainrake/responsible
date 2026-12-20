@@ -12,8 +12,8 @@ import Data.String
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
-0 Needs : List Error -> Type
-Needs e = Has [Context View, Context Request, CanIO, Exception Response] e
+0 ConduitEffects : List Error -> Type
+ConduitEffects = Has [Context View, CanIO]
 
 view : Context View e => View
 view = context View
@@ -30,7 +30,7 @@ invalid = problem 422 "body"
 isBlank : String -> Bool
 isBlank s = trim s == ""
 
-saveUser : Needs e => View -> User -> Bool -> App e UserInfo
+saveUser : Has [CanIO, Exception Response] e => View -> User -> Bool -> App e UserInfo
 saveUser v u fresh = do
     let others = filter ((/= u.uid) . uid) v.db.users
     when (isBlank u.info.username || isBlank u.info.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
@@ -42,7 +42,7 @@ saveUser v u fresh = do
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
-setFollowing : (Needs e, Context User e) => Bool -> String -> App e Profile
+setFollowing : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e Profile
 setFollowing add name = do
     target <- require (byName view.db name)
     when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
@@ -67,7 +67,7 @@ slugify aid title =
 checkOwner : (Context User e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-setFavorite : (Needs e, Context User e) => Bool -> String -> App e ArticleInfo
+setFavorite : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e ArticleInfo
 setFavorite add slug = do
     a <- findArticle view slug
     let updated = { favorites $= membership add me.uid } a
@@ -75,7 +75,7 @@ setFavorite add slug = do
     articleInfo view updated
 
 server : ServerSpec
-server = Handlers `{contract} `{User} `{Needs}
+server = Handlers `{contract} `{User} `{ConduitEffects}
 
 %runElab declareAPI server
 
@@ -195,7 +195,7 @@ export
 api : Has [Routing, CanIO, Context Store] e => Api e
 api = do
     v <- loadView
-    header (allowOrigin "*") $ respond $ newContext v $ dispatch v.viewer
+    header (allowOrigin "*") $ newContext v $ dispatch v.viewer
 
 main : IO ()
 main = do

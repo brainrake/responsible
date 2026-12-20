@@ -9,6 +9,7 @@ import Control.App.Http.Client
 import Control.App.Http.Route
 import Data.Http.Method
 import Data.Http.Request
+import Data.Http.Response
 
 import Data.List
 import Data.String
@@ -69,8 +70,9 @@ clientDecls label ops =
     ]
 
 handlerDecls : TTImp -> TTImp -> Operations -> List Decl
-handlerDecls user deps = map $ \(n, _, op) =>
-    let ty = `({0 e : List Error} -> (~(deps) e) => Handler ~(user) e ~(op)) in
+handlerDecls user extra = map $ \(n, _, op) =>
+    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(extra)) e =>
+              Handler ~(user) e ~(op)) in
     IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty)))
 
 ||| Validate a contract and generate a flat client record and connector.
@@ -78,12 +80,11 @@ export
 deriveAPI : String -> Name -> Elab ()
 deriveAPI label source = declare (clientDecls label !(operations source))
 
-
-||| Declare handler signatures using the server's principal and effect requirements.
+||| Declare handlers with request context, response errors and application effects.
 export
 declareHandlers : Name -> Name -> Name -> Elab ()
-declareHandlers source principal needs =
-    declare (handlerDecls (IVar EmptyFC principal) (IVar EmptyFC needs) !(operations source))
+declareHandlers source principal effects =
+    declare (handlerDecls (IVar EmptyFC principal) `([~(IVar EmptyFC effects)]) !(operations source))
 
 publicOperations : Name -> Elab Operations
 publicOperations source = do
@@ -97,18 +98,18 @@ public export
 data ServerSpec
     = ||| Generate a client and public handlers with request context.
       PublicAPI String Name
-    | ||| Use a contract, principal type and handler constraint, in that order.
+    | ||| Use a contract, principal type and application effects, in that order.
       Handlers Name Name Name
 
 ||| Declare handler signatures before their definitions.
 export
 declareAPI : ServerSpec -> Elab ()
-declareAPI (Handlers source principal needs) = declareHandlers source principal needs
+declareAPI (Handlers source principal effects) = declareHandlers source principal effects
 declareAPI (PublicAPI label source) = do
     ops <- publicOperations source
     -- Keep client projections out of the handlers' namespace.
     declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
-    declare (handlerDecls `(Void) `(Context Request) ops)
+    declare (handlerDecls `(Void) `([]) ops)
 
 bindingsFor : Operations -> Elab TTImp
 bindingsFor ops = do
@@ -141,10 +142,10 @@ exportAPI : String -> ServerSpec -> Elab ()
 exportAPI name (PublicAPI _ source) = do
     bindings <- publicOperations source >>= bindingsFor
     let ty = `({0 e : List Error} -> Routing e => Api e)
-    exportDefinition name ty `(servePublic ~(bindings))
-exportAPI name (Handlers source principal needs) = do
+    exportDefinition name ty `(respond (servePublic ~(bindings)))
+exportAPI name (Handlers source principal effects) = do
     bindings <- operations source >>= bindingsFor
     let user = IVar EmptyFC principal
-    let deps = IVar EmptyFC needs
-    let ty = `({0 e : List Error} -> Has [Routing, ~(deps)] e => Maybe ~(user) -> Api e)
-    exportDefinition name ty `(\viewer => serve viewer ~(bindings))
+    let deps = IVar EmptyFC effects
+    let ty = `({0 e : List Error} -> Routing e => ~(deps) (Response :: e) => Maybe ~(user) -> Api e)
+    exportDefinition name ty `(\viewer => respond (serve viewer ~(bindings)))
