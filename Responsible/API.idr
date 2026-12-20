@@ -13,9 +13,9 @@ record Endpoint where
     constructor EndpointDef
     alias : String
     verb : Method
-    slot : Slot
+    args : List Type
     result : Type
-    input : Input slot
+    input : Input args
     output : Output result
     protected : Bool
 
@@ -67,8 +67,8 @@ data RequestBody : Type -> Type where
 ||| Define an operation, optionally overriding its derived name with `{name = "..."}`.
 public export
 endpoint : {b : Type} -> {default "" name : String} -> Method -> (a : Type) -> RequestBody a => Output b -> API
-endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb Skip b blank output False]
-endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb (Arg a) b (jsonBody a) output False]
+endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb [] b blank output False]
+endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb [a] b (jsonBody a) output False]
 
 ||| End a bodyless route with a response, defaulting to 200.
 public export
@@ -110,12 +110,12 @@ Routes API where
 
 ||| Prefix every operation in an API or group with an input.
 public export
-(</>) : {l : Slot} -> Routes a => Input l -> List a -> API
+(</>) : {l : List Type} -> Routes a => Input l -> List a -> API
 (</>) {l} part groups = map prepend (routes groups)
   where
     prepend : Endpoint -> Endpoint
     prepend (EndpointDef n m r b input output auth) =
-        EndpointDef n m (combine l r) b (pair part input) output auth
+        EndpointDef n m (l ++ r) b (pair part input) output auth
 
 ||| Require a principal for every nested operation.
 public export
@@ -135,5 +135,5 @@ renderURL parts = withQuery ("/" ++ joinBy "/" (map urlEncode parts.segments)) p
 
 ||| Render the path and query string for an endpoint and its arguments.
 export
-url : (op : Endpoint) -> Value op.slot -> String
-url op args = renderURL (op.input.write args)
+url : (op : Endpoint) -> Function op.args String
+url op = curryArgs op.args (renderURL . op.input.write)

@@ -100,8 +100,8 @@ record Pagination where
     for_ [`{API.User}, `{Profile}, `{Comment}, `{Article}, `{ArticlePage}] deriveJSON
 
 public export
-pagination : Input (Arg (Nat, Nat))
-pagination = imap (\p => (p.limit, p.offset)) (uncurry MkPagination) queryFields
+pagination : Input [Nat, Nat]
+pagination = imap (\[p] => [p.limit, p.offset]) (\[l, o] => [MkPagination l o]) (query Pagination)
 
 public export
 endpoints : API

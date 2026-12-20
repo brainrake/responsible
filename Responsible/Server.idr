@@ -4,16 +4,16 @@ import public Responsible.API
 import public Network.HTTP.Server
 import Data.Maybe
 
-applyInput : (slot : Slot) -> Function slot b -> Value slot -> b
-applyInput Skip f _ = f
-applyInput (Arg _) f x = f x
+applyArgs : Function xs b -> HList xs -> b
+applyArgs f [] = f
+applyArgs f (x :: rest) = applyArgs (f x) rest
 
 ||| Every handler sees the optional principal; protected handlers also get the principal.
 public export
 0 Handler : Type -> List Error -> Endpoint -> Type
 Handler principal e op = if op.protected
-    then (Has [Context (Maybe principal), Context principal] e => Function op.slot (App e op.result))
-    else (Context (Maybe principal) e => Function op.slot (App e op.result))
+    then (Has [Context (Maybe principal), Context principal] e => Function op.args (App e op.result))
+    else (Context (Maybe principal) e => Function op.args (App e op.result))
 
 ||| An endpoint paired with a handler of the required type.
 public export
@@ -23,14 +23,14 @@ record Binding (principal : Type) (e : List Error) where
     handler : Handler principal e op
 
 invoke : {principal : Type} -> Maybe principal -> (op : Endpoint) ->
-         Handler principal e op -> Value op.slot -> Application e
-invoke user (EndpointDef n m slot b input out False) handler args = newContext user $ do
-    result <- applyInput slot handler args
+         Handler principal e op -> HList op.args -> Application e
+invoke user (EndpointDef n m xs b input out False) handler args = newContext user $ do
+    result <- applyArgs handler args
     pure (out.encode result)
 invoke Nothing (EndpointDef _ _ _ _ _ _ True) _ _ = pure unauthorized
-invoke (Just user) (EndpointDef n m slot b input out True) handler args =
+invoke (Just user) (EndpointDef n m xs b input out True) handler args =
     newContext (Just user) $ newContext user $ do
-        result <- applyInput slot handler args
+        result <- applyArgs handler args
         pure (out.encode result)
 
 hasBody : Part -> Bool

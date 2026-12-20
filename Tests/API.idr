@@ -30,11 +30,11 @@ failing "Unknown default field"
 failing "Optional query field cannot have a default"
     %runElab deriveQueryWith [("label", `("test"))] `{SchemaOnly}
 
-commentPath : Input (Arg (String, Nat))
+commentPath : Input [String, Nat]
 commentPath = path "slug" </> "comments" </> path "id"
 
 replies : API
-replies = str "slug" </> "comments" </> nat "id" </> nat "reply" </> GET text
+replies = commentPath </> nat "reply" </> GET text
 
 public export
 spec : API
@@ -126,13 +126,14 @@ apiTests = do
         , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.getHelloByName "Ada Lovelace"))
         , check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
-        , check "captures nest to the right" "/hello/comments/42/7"
-                (url (named replies "getCommentsByIdByReply") ("hello", (42, 7)))
-        , do let parts = (header String "X-Reader" </> queryParam Nat "page").write ("alice", 2)
+        , check "literal URL takes no arguments" "/notes/viewer" (url (named spec "getViewer"))
+        , check "grouped captures stay flat" "/hello/comments/42/7"
+                (url (named replies "getCommentsByIdByReply") "hello" 42 7)
+        , do let parts = (header String "X-Reader" </> queryParam Nat "page").write ["alice", 2]
              check "header and query inputs" ([("X-Reader", "alice")], "/?page=2") (parts.headers, renderURL parts)
         , check "inferred captures render by type" ["hello world", "comments", "42"]
-                (commentPath.write ("hello world", 42)).segments
-        , check "inferred captures parse by type" (Right (("hello world", 42), []))
+                (commentPath.write ["hello world", 42]).segments
+        , check "inferred captures parse by type" (Right (["hello world", 42], []))
                 (commentPath.read ["hello world", "42"] (requestFromTarget Get "/" [] ""))
         , check "inferred captures reject invalid numbers" (Left "Invalid path parameter: id")
                 (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))

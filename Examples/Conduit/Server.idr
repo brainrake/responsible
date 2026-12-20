@@ -115,7 +115,7 @@ getArticles (MkFilters tag author fan limit offset) = do
                          db.articles
     page limit offset matches
 
-getFeed (limit, offset) = do
+getFeed limit offset = do
     db <- readDB
     page limit offset (filter (\a => elem a.author me.follows) db.articles)
 
@@ -129,7 +129,7 @@ publish draft = do
 
 getArticlesBySlug slug = findArticle slug >>= toArticle
 
-putArticlesBySlug (slug, MkArticleEdit title desc body tags) = do
+putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
     a <- findArticle slug
     checkOwner a.author
     content <- validateDraft
@@ -159,12 +159,12 @@ getComments slug = do
     a <- findArticle slug
     traverse toComment a.comments
 
-getCommentsById (slug, id) = do
+getCommentsById slug id = do
     a <- findArticle slug
     c <- findComment a id
     toComment c
 
-postComments (slug, MkMessage body) = do
+postComments slug (MkMessage body) = do
     a <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
@@ -173,7 +173,7 @@ postComments (slug, MkMessage body) = do
     insertComment a c
     toComment c
 
-putCommentsById (slug, (id, MkMessage body)) = do
+putCommentsById slug id (MkMessage body) = do
     a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
@@ -186,7 +186,7 @@ putCommentsById (slug, (id, MkMessage body)) = do
     saveArticle ({ comments $= map (\x => if x.cid == id then updated else x) } a)
     toComment updated
 
-deleteCommentsById (slug, id) = do
+deleteCommentsById slug id = do
     a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
