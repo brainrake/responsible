@@ -4,6 +4,7 @@ import public Language.Reflection.Record
 import public Responsible.Client
 import public Responsible.Server
 import Data.List
+import Data.Maybe
 import Data.String
 
 %language ElabReflection
@@ -13,10 +14,8 @@ validName name = case unpack name of
     [] => False
     c :: cs => isLower c && all (\ch => isAlphaNum ch || ch == '_') cs
 
--- Only names are generated. All field types and HTTP semantics reduce through
--- ordinary Idris definitions shared with the reflection-free API.
 Operations : Type
-Operations = List (String, Bool, TTImp)
+Operations = List (String, Endpoint, TTImp)
 
 operations : Name -> Elab Operations
 operations source = do
@@ -39,7 +38,7 @@ operations source = do
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
         -- Avoid normalizing every preceding route name for each generated type.
         pos <- quote i
-        pure (key, op.protected, `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
+        pure (key, op, `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
   where
     routeLabel : Endpoint -> String
     routeLabel op = show op.verb ++ " " ++ pathTemplate op
@@ -68,28 +67,64 @@ clientDecls label ops =
     , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
     ]
 
-handlerDecls : TTImp -> TTImp -> Operations -> List Decl
-handlerDecls user extra = map $ \(n, _, op) =>
-    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(extra)) e =>
-              Handler ~(user) e ~(op)) in
-    IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty)))
+Loaders : Type
+Loaders = List (Nat, Name, TTImp)
+
+-- Only an absent loader leaves a capture as an ordinary handler argument.
+loaders : Endpoint -> Elab Loaders
+loaders op = do
+    found <- for op.input.pathArgs $ \(i, end) => do
+        let name = ident ("load" ++ pathName (take end op.input.parts))
+        [(qualified, ty)] <- getType name
+            | [] => pure Nothing
+            | _ => fail ("Ambiguous resource loader: " ++ show name)
+        when (null !(getReferredFns qualified)) $ fail ("Missing definition for resource loader: " ++ show name)
+        Just row <- pure (result ty) | Nothing => fail ("Expected " ++ show name ++ " : key -> App e row")
+        pure (Just (i, qualified, row))
+    pure (catMaybes found)
+  where
+    result : TTImp -> Maybe TTImp
+    result (IPi _ _ ExplicitArg _ _ (IApp _ fn row)) = do
+        view <- appView fn
+        if snd view.head == `{Control.App.App} then Just row else Nothing
+    result (IPi _ _ ExplicitArg _ _ _) = Nothing
+    result (IPi _ _ _ _ _ rest) = result rest
+    result _ = Nothing
+
+wireArgs : Endpoint -> List (Nat, Type)
+wireArgs op = zip [0 .. length op.args `minus` 1] op.args
+
+handlerArgs : Endpoint -> Loaders -> List (Nat, Type)
+handlerArgs op found = filter (\(i, _) => not (elem i (map fst found))) (wireArgs op)
+
+handlerDecls : TTImp -> TTImp -> Operations -> Elab (List Decl)
+handlerDecls user extra ops = for ops $ \(n, spec, op) => do
+    found <- loaders spec
+    let rows = [row | (_, _, row) <- found]
+    unless (nub (map show rows) == map show rows) $ fail ("Duplicate resource context for " ++ n)
+    let effects = foldr (\row, rest => `(Context ~(row) :: ~(rest))) extra rows
+    types <- for (handlerArgs spec found) $ \(_, a) => quote a
+    let args = foldr (\a, rest => `(~(a) :: ~(rest))) `([]) types
+    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(effects)) e =>
+              Handler ~(user) e ~(op) {args = ~(args)})
+    pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
 
 ||| Validate an API and generate a flat client record and connector.
 export
 deriveClient : String -> Name -> Elab ()
 deriveClient label source = declare (clientDecls label !(operations source))
 
-||| Declare handlers with request context, response errors and application effects.
+||| Declare handlers, replacing captures with contexts where a `load<Path>By<Key>` function exists.
 export
 declareHandlers : Name -> Name -> Name -> Elab ()
 declareHandlers source principal effects =
-    declare (handlerDecls (IVar EmptyFC principal) `([~(IVar EmptyFC effects)]) !(operations source))
+    declare !(handlerDecls (IVar EmptyFC principal) `([~(IVar EmptyFC effects)]) !(operations source))
 
 publicOperations : Name -> Elab Operations
 publicOperations source = do
     ops <- operations source
-    for_ ops $ \(name, secure, _) =>
-        when secure $ fail ("Protected operation in public API: " ++ name)
+    for_ ops $ \(name, spec, _) =>
+        when spec.protected $ fail ("Protected operation in public API: " ++ name)
     pure ops
 
 ||| The API and handler requirements shared by declaration and binding.
@@ -108,17 +143,28 @@ declareAPI (Public label source) = do
     ops <- publicOperations source
     -- Keep client projections out of the handlers' namespace.
     declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
-    declare (handlerDecls `(Void) `([]) ops)
+    declare !(handlerDecls `(Void) `([]) ops)
+
+-- Keep the wire signature, resolving keys in route order inside the auth scope.
+wrapHandler : Endpoint -> Loaders -> TTImp -> TTImp
+wrapHandler spec [] handler = handler
+wrapHandler spec found handler =
+    let arg = \i => "wireArg" ++ show (the Nat i)
+        names = map (arg . fst) (wireArgs spec)
+        plain = map (var . arg . fst) (handlerArgs spec found)
+        loads = [IApp EmptyFC (IVar EmptyFC loader) (var (arg i)) | (i, loader, _) <- found]
+        body = foldr (\load, k => `(resolve ~(load) ~(k))) (app handler plain) loads in
+    foldr lambda1 body names
 
 bindingsFor : Operations -> Elab TTImp
 bindingsFor ops = do
-    bindings <- for ops $ \(n, _, op) => do
+    bindings <- for ops $ \(n, spec, op) => do
         handler <- inCurrentNS (ident n)
         -- A type claim without a definition still appears in getType. A defined
         -- App handler refers to at least its result type or implementation.
         when (null !(getType handler)) $ fail ("Missing handler: " ++ n)
         when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ n)
-        let ref = IVar EmptyFC handler
+        let ref = wrapHandler spec !(loaders spec) (IVar EmptyFC handler)
         let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
         pure `(Bind ~(op) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings

@@ -39,6 +39,8 @@ public export
 record Input (args : List Type) where
     constructor MkInput
     parts : List Part
+    ||| Each path argument's index and the number of parts through its capture.
+    pathArgs : List (Nat, Nat)
     ||| Decode captures and request data, returning any unused captures.
     read : List String -> Request -> Either String (HList args, List String)
     ||| Encode the arguments as request components.
@@ -47,12 +49,12 @@ record Input (args : List Type) where
 ||| Match no additional input and supply no argument.
 public export
 blank : Input []
-blank = MkInput [] (\captures, _ => Right ([], captures)) (\_ => MkParts [] [] [] Nothing)
+blank = MkInput [] [] (\captures, _ => Right ([], captures)) (\_ => MkParts [] [] [] Nothing)
 
 ||| Match a literal path segment without adding an argument.
 public export
 segment : String -> Input []
-segment literal = MkInput [Literal literal] blank.read (\_ => MkParts [literal] [] [] Nothing)
+segment literal = MkInput [Literal literal] [] blank.read (\_ => MkParts [literal] [] [] Nothing)
 
 parseParam : FromParam a => String -> String -> Either String a
 parseParam label raw = case fromParam raw of
@@ -62,7 +64,7 @@ parseParam label raw = case fromParam raw of
 ||| Capture a named path segment as the specified type.
 public export
 capture : (a : Type) -> (FromParam a, ToParam a) => String -> Input [a]
-capture a name = MkInput [PathParam name (paramSchema {a})] consume
+capture a name = MkInput [PathParam name (paramSchema {a})] [(0, 1)] consume
     (\[value] => MkParts [toParam value] [] [] Nothing)
   where
     consume : List String -> Request -> Either String (HList [a], List String)
@@ -86,10 +88,10 @@ public export
 nat : String -> Input [Nat]
 nat = path
 
-||| Convert an input in both directions using a pair of inverse functions.
+||| Regroup inputs into ordinary arguments without assuming a correspondence to captures.
 public export
 imap : (HList xs -> HList ys) -> (HList ys -> HList xs) -> Input xs -> Input ys
-imap forward backward input = MkInput input.parts consume (input.write . backward)
+imap forward backward input = MkInput input.parts [] consume (input.write . backward)
   where
     consume : List String -> Request -> Either String (HList ys, List String)
     consume captures req = do
@@ -99,7 +101,7 @@ imap forward backward input = MkInput input.parts consume (input.write . backwar
 ||| Describe an optional query parameter that may occur at most once.
 public export
 queryOpt : (a : Type) -> (FromParam a, ToParam a) => String -> Input [Maybe a]
-queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] consume emit
+queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] [] consume emit
   where
     consume : List String -> Request -> Either String (HList [Maybe a], List String)
     consume captures req = case map snd (filter ((== name) . fst) req.query) of
@@ -117,7 +119,7 @@ queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] consume emit
 ||| Describe a required query parameter that must occur exactly once.
 public export
 queryParam : (a : Type) -> (FromParam a, ToParam a) => String -> Input [a]
-queryParam a name = MkInput [QueryParam name True (paramSchema {a})] consume (\[v] => opt.write [Just v])
+queryParam a name = MkInput [QueryParam name True (paramSchema {a})] [] consume (\[v] => opt.write [Just v])
   where
     opt : Input [Maybe a]
     opt = queryOpt a name
@@ -152,7 +154,7 @@ query a = queryFields {a}
 ||| Require a single header, matching its name case-insensitively.
 public export
 header : (a : Type) -> (FromParam a, ToParam a) => String -> Input [a]
-header a name = MkInput [HeaderParam name (paramSchema {a})] consume
+header a name = MkInput [HeaderParam name (paramSchema {a})] [] consume
     (\[value] => MkParts [] [] [(name, toParam value)] Nothing)
   where
     consume : List String -> Request -> Either String (HList [a], List String)
@@ -166,7 +168,7 @@ header a name = MkInput [HeaderParam name (paramSchema {a})] consume
 ||| Describe a JSON request body with an explicit schema.
 public export
 jsonBodyWith : (a : Type) -> (FromJSON a, ToJSON a) => JSON -> Input [a]
-jsonBodyWith a schema = MkInput [Body schema] consume
+jsonBodyWith a schema = MkInput [Body schema] [] consume
     (\[value] => MkParts [] [] [] (Just (toJSON value)))
   where
     consume : List String -> Request -> Either String (HList [a], List String)
@@ -184,8 +186,11 @@ mergeParts left right =
 ||| Combine inputs, concatenating their arguments in route order.
 public export
 pair : {l : List Type} -> Input l -> Input r -> Input (l ++ r)
-pair {l} left right = MkInput (left.parts ++ right.parts) consume emit
+pair {l} left right = MkInput (left.parts ++ right.parts) (left.pathArgs ++ shifted) consume emit
   where
+    shifted : List (Nat, Nat)
+    shifted = [(length l + i, length left.parts + end) | (i, end) <- right.pathArgs]
+
     consume : List String -> Request -> Either String (HList (l ++ r), List String)
     consume captures req = do
         (a, rest) <- left.read captures req

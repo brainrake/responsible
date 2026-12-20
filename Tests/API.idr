@@ -37,10 +37,14 @@ replies : API
 replies = commentPath </> nat "reply" </> GET text
 
 public export
+data Note = MkNote Nat
+
+public export
 spec : API
 spec = "notes" </>
     [ "search" </> query Search </> GET text
     , "viewer" </> GET (json (Maybe String))
+    , "history" </> str "owner" </> nat "id" </> str "rev" </> GET text
     , nat "id" </> GET (optional (json String))
     , authenticated [POST {name = "writeNote", status = 202} String (json String)]
     ]
@@ -53,13 +57,47 @@ Principal = String
 0 NoEffects : List Error -> Type
 NoEffects = Has []
 
+audit : API
+audit = "audit-log" </> nat "id" </> "status" </> GET {name = "auditStatus"} text
+
+failing "Expected loadAuditLogById : key -> App e row"
+    loadAuditLogById : Nat -> Nat
+    loadAuditLogById = S
+
+    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
+
+namespace WrongKey
+    loadAuditLogById : String -> App e Note
+    loadAuditLogById = pure . MkNote . length
+
+    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
+
+    auditStatus = pure "ok"
+
+    failing "Mismatch between"
+        %runElab exportAPI "auditAPI" (Server `{audit} `{Principal} `{NoEffects})
+
+namespace Other
+    loadAuditLogById : Nat -> App e Note
+    loadAuditLogById = pure . MkNote
+
+failing "Ambiguous resource loader: loadAuditLogById"
+    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
+
 namespace Server
+    loadHistoryByOwnerById : Nat -> App e Note
+    loadHistoryByOwnerById = pure . MkNote
+
     %runElab declareHandlers `{spec} `{Principal} `{NoEffects}
 
     getSearch (Find "") = throw (badRequest (context Request).path)
     getSearch (Find term) = pure term
 
     getViewer = pure (context (Maybe Principal))
+
+    getHistoryByOwnerByIdByRev owner rev = do
+        let MkNote n = context Note
+        pure (owner ++ ":" ++ show n ++ ":" ++ rev)
 
     getNotesById n = pure (if n == 1 then Just "first" else Nothing)
 
@@ -75,7 +113,6 @@ namespace Server
 failing "Can't find an implementation for Context"
     leak : Has [Context Request, Exception Response] e => Handler Principal e (named Tests.API.spec "getSearch")
     leak (Find term) = pure (context Principal ++ term)
-
 
 namespace Incomplete
     failing "Missing handler: getSearch"
@@ -150,6 +187,8 @@ apiTests = do
              check "missing required query field" 400 r.code
         , do Right r <- request client Get "/notes/search?term=x&term=y" | Left err => check "repeated query" "success" (show err)
              check "repeated required query field" 400 r.code
+        , check "loader consumes only its key" "alice:42:latest"
+                (either show id !(notes.getHistoryByOwnerByIdByRev "alice" 42 "latest"))
         , do Right note <- notes.getNotesById 1 | Left err => check "lookup" "success" (show err)
              check "typed response" (Just "first") note
         , do Right r <- raw client (named spec "getNotesById") 2 | Left err => check "raw" "success" (show err)

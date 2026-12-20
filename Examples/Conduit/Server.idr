@@ -36,13 +36,14 @@ saveUser u fresh = do
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
-setFollowing : Has [ConduitEffects, Context UserRow, Exception Response] e => Bool -> String -> App e Profile
-setFollowing add name = do
-    target <- findUser name
-    when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
-    let updated = { follows $= membership add target.uid } me
-    replaceUser updated
-    newContext (Just updated) $ pure (toProfile target)
+target : Context ProfileRow e => ProfileRow
+target = context ProfileRow
+
+setFollowing : Has [ConduitEffects, Context UserRow, Context ProfileRow, Exception Response] e => Bool -> App e Profile
+setFollowing add = do
+    when (target.userId == me.uid) $ throw (invalid "Cannot follow yourself")
+    replaceUser ({ follows $= membership add target.userId } me)
+    pure ({ following := add } target.profile)
 
 validateDraft : Exception Response e => Draft -> App e Draft
 validateDraft draft = do
@@ -61,10 +62,15 @@ slugify aid title =
 checkOwner : (Context UserRow e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-setFavorite : Has [Rendering, Context UserRow] e => Bool -> String -> App e Article
-setFavorite add slug = do
-    a <- findArticle slug
-    let updated = { favorites $= membership add me.uid } a
+article : Context ArticleRow e => ArticleRow
+article = context ArticleRow
+
+comment : Context CommentRow e => CommentRow
+comment = context CommentRow
+
+setFavorite : Has [Rendering, Context UserRow, Context ArticleRow] e => Bool -> App e Article
+setFavorite add = do
+    let updated = { favorites $= membership add me.uid } article
     saveArticle updated
     toArticle updated
 
@@ -98,7 +104,7 @@ putUser (MkUserEdit name email password bio image) =
          } me)
         False
 
-getProfilesByUsername name = toProfile <$> findUser name
+getProfilesByUsername = pure target.profile
 
 postFollow = setFollowing True
 deleteFollow = setFollowing False
@@ -127,70 +133,58 @@ publish draft = do
     insertArticle a
     toArticle a
 
-getArticlesBySlug slug = findArticle slug >>= toArticle
+getArticlesBySlug = toArticle article
 
-putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
-    a <- findArticle slug
-    checkOwner a.author
+putArticlesBySlug (MkArticleEdit title desc body tags) = do
+    checkOwner article.author
     content <- validateDraft
-        ({ title := fromMaybe a.content.title title
-         , description := fromMaybe a.content.description desc
-         , body := fromMaybe a.content.body body
-         , tagList := fromMaybe a.content.tagList tags
-         } a.content)
+        ({ title := fromMaybe article.content.title title
+         , description := fromMaybe article.content.description desc
+         , body := fromMaybe article.content.body body
+         , tagList := fromMaybe article.content.tagList tags
+         } article.content)
     time <- now
     let updated =
             { content := content
-            , slug := slugify a.aid content.title
+            , slug := slugify article.aid content.title
             , updatedAt := time
-            } a
+            } article
     saveArticle updated
     toArticle updated
 
-deleteArticlesBySlug slug = do
-    a <- findArticle slug
-    checkOwner a.author
-    removeArticle a
+deleteArticlesBySlug = do
+    checkOwner article.author
+    removeArticle article
 
 postFavorite = setFavorite True
 deleteFavorite = setFavorite False
 
-getComments slug = do
-    a <- findArticle slug
-    traverse toComment a.comments
+getComments = traverse toComment article.comments
 
-getCommentsById slug id = do
-    a <- findArticle slug
-    c <- findComment a id
-    toComment c
+getCommentsById = toComment comment
 
-postComments slug (MkMessage body) = do
-    a <- findArticle slug
+postComments (MkMessage body) = do
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     id <- nextId <$> readDB
     let c = MkCommentRow id me.uid body time time
-    insertComment a c
+    insertComment article c
     toComment c
 
-putCommentsById slug id (MkMessage body) = do
-    a <- findArticle slug
-    c <- findComment a id
-    checkOwner c.author
+putCommentsById (MkMessage body) = do
+    checkOwner comment.author
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     let updated =
             { body := body
             , updatedAt := time
-            } c
-    saveArticle ({ comments $= map (\x => if x.cid == id then updated else x) } a)
+            } comment
+    saveArticle ({ comments $= map (\x => if x.cid == comment.cid then updated else x) } article)
     toComment updated
 
-deleteCommentsById slug id = do
-    a <- findArticle slug
-    c <- findComment a id
-    checkOwner c.author
-    saveArticle ({ comments $= filter ((/= id) . cid) } a)
+deleteCommentsById = do
+    checkOwner comment.author
+    saveArticle ({ comments $= filter ((/= comment.cid) . cid) } article)
 
 %runElab exportAPI "dispatch" server
 

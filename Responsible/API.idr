@@ -24,12 +24,10 @@ public export
 API : Type
 API = List Endpoint
 
-||| Use the explicit name or the verb, last literal and trailing captures.
+||| Name a path from its last literal and trailing captures.
 public export
-operationName : Endpoint -> String
-operationName op = if op.alias == ""
-    then toLower (show op.verb) ++ foldl step "" op.input.parts
-    else op.alias
+pathName : List Part -> String
+pathName = foldl step ""
   where
     camel : Bool -> List Char -> List Char
     camel _ [] = []
@@ -41,6 +39,11 @@ operationName op = if op.alias == ""
     step _ (Literal s) = pack (camel True (unpack s))
     step s (PathParam key _) = s ++ "By" ++ pack (camel True (unpack key))
     step s _ = s
+
+||| Use the explicit name or the verb followed by the path name.
+public export
+operationName : Endpoint -> String
+operationName op = if op.alias == "" then toLower (show op.verb) ++ pathName op.input.parts else op.alias
 
 ||| Render a route path with named captures such as `/notes/{id}`.
 export

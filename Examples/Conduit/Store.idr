@@ -15,6 +15,12 @@ record UserRow where
     accepts : String -> Bool
 
 public export
+record ProfileRow where
+    constructor MkProfileRow
+    userId : Nat
+    profile : Profile
+
+public export
 record CommentRow where
     constructor MkCommentRow
     cid, author : Nat
@@ -135,28 +141,28 @@ require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
 
 export
-findUser : Has [ConduitEffects, Exception Response] e => String -> App e UserRow
-findUser name = do
-    db <- readDB
-    require (byName db name)
-
-export
-findArticle : Has [ConduitEffects, Exception Response] e => String -> App e ArticleRow
-findArticle slug = do
+loadArticlesBySlug : Has [ConduitEffects, Exception Response] e => String -> App e ArticleRow
+loadArticlesBySlug slug = do
     db <- readDB
     require (find ((== slug) . ArticleRow.slug) db.articles)
 
 export
-findComment : Exception Response e => ArticleRow -> Nat -> App e CommentRow
-findComment a id = require (find ((== id) . cid) a.comments)
+loadCommentsById : (Context ArticleRow e, Exception Response e) => Nat -> App e CommentRow
+loadCommentsById id = require (find ((== id) . cid) (context ArticleRow).comments)
 
-export
 toProfile : Context (Maybe UserRow) e => UserRow -> Profile
 toProfile u = MkProfile u.user.username u.user.bio u.user.image (maybe False (elem u.uid . follows) viewer)
 
 public export
 0 Rendering : List Error -> Type
 Rendering = Has [ConduitEffects, Context (Maybe UserRow), Exception Response]
+
+export
+loadProfilesByUsername : Rendering e => String -> App e ProfileRow
+loadProfilesByUsername name = do
+    db <- readDB
+    u <- require (byName db name)
+    pure (MkProfileRow u.uid (toProfile u))
 
 authorProfile : Rendering e => Nat -> App e Profile
 authorProfile uid = do

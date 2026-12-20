@@ -135,6 +135,10 @@ exercise client = do
         , do r <- success (guest.postLogin (MkLogin "a@example.test" "demo"))
              check "login" ("alice", "a@example.test", alice.token) (r.username, r.email, r.token)
         , checkError "current user requires sign-in" 401 guest.getUser
+        , checkError "authenticate before loading a missing article" 401 (guest.deleteArticlesBySlug "missing")
+        , checkError "missing article stops nested lookup" 404 (guest.getCommentsById "missing" cid)
+        , do r <- success (request client Get "/api/articles/missing/comments/invalid")
+             check "decode all keys before loading the article" 400 r.code
         , checkError "reject another user's email" 422
                 (author.putUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
         , checkError "feed requires sign-in" 401 (guest.getFeed 20 0)
@@ -148,9 +152,14 @@ exercise client = do
         , do r <- success (reader.getFeed 20 0)
              check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
         , check "profile URL" "/api/profiles/alice" (url (named endpoints "getProfilesByUsername") "alice")
+        , checkError "missing profile" 404 (guest.getProfilesByUsername "missing")
+        , checkError "cannot follow yourself" 422 (author.postFollow "alice")
         , do p <- success (reader.postFollow "alice")
              check "follow returns the public profile" ("alice", True, Nothing, Just "avatar")
                    (p.username, p.following, p.bio, p.image)
+        , do publicView <- success (guest.getProfilesByUsername "alice")
+             readerView <- success (reader.getProfilesByUsername "alice")
+             check "profile reflects the viewer" (False, True) (publicView.following, readerView.following)
         , do r <- success (reader.getFeed 20 0)
              check "feed includes followed author" (1, [(slug, "alice", True)])
                    (r.articlesCount, map feedSummary r.articles)
@@ -176,6 +185,8 @@ exercise client = do
              readerView <- success (reader.getArticlesBySlug slug)
              check "edited article resolves favorites for each viewer" (False, True, 1)
                    (publicView.favorited, readerView.favorited, readerView.favoritesCount)
+        , do other <- success (author.publish (MkDraft "Other" "Intro" "Body" []))
+             checkError "comment lookup is scoped to its article" 404 (guest.getCommentsById other.slug cid)
         , checkError "comment belongs to its own author" 403 (author.deleteCommentsById slug cid)
         , do let edit = reader.putCommentsById slug cid
              r <- success (edit (MkMessage "updated"))
