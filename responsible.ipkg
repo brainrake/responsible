@@ -19,6 +19,7 @@ modules =
     Network.HTTP.Response,
     Network.HTTP.Route,
     Network.HTTP.Server,
+    Network.HTTP.Transport,
     Network.HTTP.Types,
     Network.HTTP.Wire,
     Responsible,

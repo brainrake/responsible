@@ -9,14 +9,20 @@ import Network.HTTP.Types
 import Network.Address
 import Network.FFI
 
-maxHeader, maxBody : Int
+maxHeader : Int
 maxHeader = 65536
+
+||| Maximum request body size in bytes across HTTP transports.
+export
+maxBody : Int
 maxBody = 8388608
 
 
--- The network package's byte primitives take a Buffer, not a NUL-terminated
--- string. A short write can stop in the middle of a UTF-8 character.
-||| Write all UTF-8 bytes, retrying partial socket writes.
+-- Idris 0.8's Network.FFI adds a flags argument absent from idris_net.h.
+%foreign "C:idrnet_send_bytes, libidris2_support, idris_net.h"
+prim__sendBytes : Int -> Buffer -> Int -> PrimIO Int
+
+||| Write all UTF-8 bytes, retrying even if a partial write splits a character.
 export
 sendAll : Socket -> String -> IO (Either String ())
 sendAll sock text = do
@@ -28,7 +34,7 @@ sendAll sock text = do
   where
     write : Buffer -> Int -> IO (Either String ())
     write buf size = do
-        n <- primIO $ prim__idrnet_send_bytes sock.descriptor buf size 0
+        n <- primIO $ prim__sendBytes sock.descriptor buf size
         if n == size then pure (Right ())
           else if n <= 0 then pure (Left "Socket write failed")
           else do
