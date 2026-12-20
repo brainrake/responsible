@@ -15,19 +15,10 @@ fromString : String -> Input Skip
 fromString = s
 
 public export
-profiles : String -> String -> String -> String -> API
-profiles path view follow unfollow =
-    let profile = wrappedOutput Profile "profile" 200 in
-    under (s path </> str "username")
-        [ GET view blank profile
-        , authenticated
-            [POST follow "follow" profile
-            , DELETE unfollow "follow" profile] ]
-
-public export
 contract : API
 contract =
     let user = wrappedOutput UserInfo "user"
+        profile = wrappedOutput Profile "profile" 200
         article = wrappedOutput ArticleInfo "article"
         comment = wrappedOutput CommentInfo "comment"
         page = jsonOutput ArticlePage 200 in
@@ -39,8 +30,11 @@ contract =
     , authenticated
         [ GET "currentUser" "user" (user 200)
         , PUT "editUser" ("user" </> jsonInput UserEdit) (user 200) ]
-    , profiles "profiles" "profile" "follow" "unfollow"
-    , profiles "profile" "legacyProfile" "legacyFollow" "legacyUnfollow"
+    , under ("profiles" </> str "username")
+        [ GET "profile" blank profile
+        , authenticated
+            [ POST "follow" "follow" profile
+            , DELETE "unfollow" "follow" profile ] ]
     , GET "tags" "tags" (wrappedOutput (List String) "tags" 200)
     , group "articles"
         [ GET "listArticles" (query Filters) page

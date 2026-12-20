@@ -135,6 +135,7 @@ exercise client = do
              check "explicit null clears bio" Nothing r.bio
         , do r <- success (reader.feed (20, 0))
              check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
+        , check "profile URL" "/api/profiles/alice" (url (named contract "profile") "alice")
         , do p <- success (reader.follow "alice")
              check "follow returns the public profile" ("alice", True, Nothing, Just "avatar")
                    (p.username, p.following, p.bio, p.image)

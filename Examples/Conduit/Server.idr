@@ -107,9 +107,6 @@ profile name = userProfile view <$> require (byName view.db name)
 
 follow = setFollowing True
 unfollow = setFollowing False
-legacyProfile = Server.profile
-legacyFollow = setFollowing True
-legacyUnfollow = setFollowing False
 
 tags = pure (nub (concatMap (\a => a.content.tagList) view.db.articles))
 
