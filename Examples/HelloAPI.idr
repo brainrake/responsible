@@ -1,20 +1,19 @@
 module Examples.HelloAPI
 
-import Http
-import Control.App.Http.Derive
+import Responsible
 
 %language ElabReflection
 
 public export
-contract : API
-contract = group "hello"
+endpoints : API
+endpoints = group "hello"
     [ GET "hello" blank (textOutput 200)
     , POST "postHere" (s "post-here") (textOutput 200)
     , GET "greet" (str "name") (textOutput 200)
     ]
 
 server : ServerSpec
-server = PublicAPI "Hello" `{contract}
+server = PublicAPI "Hello" `{endpoints}
 
 %runElab declareAPI server
 

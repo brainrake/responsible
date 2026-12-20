@@ -1,7 +1,7 @@
 module Examples.HelloNode
 
-import Http
-import Control.App.Http.Server.Nodejs
+import Network.HTTP
+import Network.HTTP.Server.Nodejs
 import Examples.Hello
 
 main : IO ()

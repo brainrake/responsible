@@ -1,7 +1,6 @@
 module Examples.Conduit.API
 
-import Http
-import Control.App.Http.Derive
+import Responsible.API.Derive
 import public Examples.Conduit.Model
 
 %language ElabReflection
@@ -15,8 +14,8 @@ fromString : String -> Input Skip
 fromString = s
 
 public export
-contract : API
-contract =
+endpoints : API
+endpoints =
     let user = wrappedOutput UserInfo "user"
         profile = wrappedOutput Profile "profile" 200
         article = wrappedOutput ArticleInfo "article"
@@ -57,7 +56,7 @@ contract =
                         [ PUT "editComment" (jsonInput Message) (comment 200)
                         , DELETE "deleteComment" blank (emptyAt 204) ] ] ] ] ] ]
 
-%runElab deriveAPI "Conduit" `{contract}
+%runElab deriveAPI "Conduit" `{endpoints}
 
 export
 asUser : String -> Client -> ConduitClient

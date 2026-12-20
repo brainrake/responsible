@@ -1,7 +1,7 @@
 module Examples.Conduit.Model
 
-import Data.Http.DeriveJSON
-import Data.Http.DeriveQuery
+import Data.JSON.Derive
+import Web.Query.Derive
 
 %language ElabReflection
 

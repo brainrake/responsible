@@ -1,6 +1,6 @@
 module Examples.Conduit.Store
 
-import Http
+import Network.HTTP.Server
 import Examples.Conduit.Model
 import Data.IORef
 import Data.List

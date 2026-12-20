@@ -1,7 +1,6 @@
 module Examples.Conduit.Server
 
-import Http
-import Control.App.Http.Derive
+import Responsible.API.Derive
 import Examples.Conduit.API
 import Examples.Conduit.Store
 import Data.List
@@ -75,7 +74,7 @@ setFavorite add slug = do
     articleInfo view updated
 
 server : ServerSpec
-server = Handlers `{contract} `{User} `{ConduitEffects}
+server = Handlers `{endpoints} `{User} `{ConduitEffects}
 
 %runElab declareAPI server
 
@@ -192,7 +191,7 @@ deleteComment (slug, id) = do
 %runElab exportAPI "dispatch" server
 
 export
-api : Has [Routing, CanIO, Context Store] e => Api e
+api : Has [Routing, CanIO, Context Store] e => Application e
 api = do
     v <- loadView
     header (allowOrigin "*") $ newContext v $ dispatch v.viewer

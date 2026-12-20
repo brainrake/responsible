@@ -1,10 +1,10 @@
 module Examples.Basic
 
-import Http
+import Network.HTTP
 
 export
-basic : Routing e => Api e
-basic = with Control.App.Http.Route.get do
+basic : Routing e => Application e
+basic = with Network.HTTP.Route.get do
     routes "hello"
         [ get $ pure (ok "Hello, Http!")
         , capture String $ \name => get $ pure (ok ("Hello, " ++ name ++ "!"))

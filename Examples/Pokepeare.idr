@@ -1,6 +1,6 @@
 module Examples.Pokepeare
 
-import Http
+import Network.HTTP
 import Data.String
 import System
 import System.File
@@ -38,7 +38,7 @@ english entry = do
     let Right text = the (Either DecodeError String) (field "flavor_text" entry) | _ => Nothing
     pure (unwords (words text))
 
-translate : (CanIO e, Exception Response e) => Client -> Client -> String -> Api e
+translate : (CanIO e, Exception Response e) => Client -> Client -> String -> Application e
 translate dex translator name = do
     pokemon <- fetch (request dex Get ("/pokemon/" ++ urlEncode name ++ "/"))
     let Right species = nested "species" "name" pokemon | _ => throw badGateway
@@ -52,8 +52,8 @@ translate dex translator name = do
 
 ||| Translate a Pokémon's English description using the supplied clients.
 export
-pokepeare : (Routing e, CanIO e) => Client -> Client -> Api e
-pokepeare dex translator = with Control.App.Http.Route.get do
+pokepeare : (Routing e, CanIO e) => Client -> Client -> Application e
+pokepeare dex translator = with Network.HTTP.Route.get do
     route "pokemon" $ capture String $ \name => get $ respond $ translate dex translator name
 
 address : List String -> String -> String -> Maybe NetworkAddress
