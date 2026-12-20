@@ -32,6 +32,8 @@ Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port
 
 Prefix an operation or list of routes with `</>`. Use `segment "notes"` for a literal segment, or import `Responsible.API.Literals` to write just `"notes"`. End each route with a verb, operation name and output.
 
+With `Server`, every handler can read `context (Maybe User)` for a `User` principal. Only `authenticated` routes also get `context User`; anonymous requests to them return 401.
+
 Use `deriveClient` for a standalone client:
 
 ```idris

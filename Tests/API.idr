@@ -40,6 +40,7 @@ public export
 spec : API
 spec = "notes" </>
     [ "search" </> query Search </> GET "searchNotes" (text 200)
+    , "viewer" </> GET "viewer" (json (Maybe String) 200)
     , nat "id" </> GET "lookupNote" (optional (json String 200))
     , authenticated [jsonBody String </> POST "writeNote" (json String 201)]
     ]
@@ -58,9 +59,14 @@ namespace Server
     searchNotes (Find "") = throw (badRequest (context Request).path)
     searchNotes (Find term) = pure term
 
+    viewer = pure (context (Maybe Principal))
+
     lookupNote n = pure (if n == 1 then Just "first" else Nothing)
 
-    writeNote text = pure (context Principal ++ ": " ++ text)
+    writeNote text = do
+        let user = context Principal
+        unless (context (Maybe Principal) == Just user) $ throw serverError
+        pure (user ++ ": " ++ text)
 
     export
     runAPI : Routing e => Maybe String -> Application e
@@ -103,6 +109,7 @@ apiTests : IO ()
 apiTests = do
     let client = local (\req => perform req (runAPI (Just "alice")))
     let notes = connectNotes client
+    let guest = connectNotes (local (\req => perform req (runAPI Nothing)))
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
     runTests
         [ check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.hello))
@@ -137,6 +144,10 @@ apiTests = do
         , do Right note <- call client (named spec "lookupNote") 2
                 | Left err => check "optional" "success" (show err)
              check "declared 404 is a value" Nothing note
+        , do Right user <- notes.viewer | Left err => check "viewer" "success" (show err)
+             check "public handler sees signed-in principal" (Just "alice") user
+        , do Right user <- guest.viewer | Left err => check "guest" "success" (show err)
+             check "public handler sees anonymous request" Nothing user
         , do Right text <- notes.writeNote "hello" | Left err => check "write" "success" (show err)
              check "protected handler receives scoped principal" "alice: hello" text
         , do Right r <- request client Post "/notes" | Left err => check "media" "success" (show err)

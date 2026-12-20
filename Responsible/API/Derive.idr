@@ -102,14 +102,14 @@ declareAPI (Public label source) = do
 
 bindingsFor : Operations -> Elab TTImp
 bindingsFor ops = do
-    bindings <- for ops $ \(n, secure, op) => do
+    bindings <- for ops $ \(n, _, op) => do
         handler <- inCurrentNS (ident n)
         -- A type claim without a definition still appears in getType. A defined
         -- App handler refers to at least its result type or implementation.
         when (null !(getType handler)) $ fail ("Missing handler: " ++ n)
         when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ n)
         let ref = IVar EmptyFC handler
-        let body = if secure then ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref else ref
+        let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
         pure `(Bind ~(op) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
 
