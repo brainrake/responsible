@@ -11,7 +11,7 @@ import Data.String
 public export
 record Endpoint where
     constructor EndpointDef
-    name : String
+    alias : String
     verb : Method
     slot : Slot
     result : Type
@@ -24,11 +24,39 @@ public export
 API : Type
 API = List Endpoint
 
+||| Use the explicit name or the verb, last literal and trailing captures.
+public export
+operationName : Endpoint -> String
+operationName op = if op.alias == ""
+    then toLower (show op.verb) ++ foldl step "" op.input.parts
+    else op.alias
+  where
+    camel : Bool -> List Char -> List Char
+    camel _ [] = []
+    camel upper (c :: cs) = if isAlphaNum c
+        then (if upper then toUpper c else c) :: camel False cs
+        else camel True cs
+
+    step : String -> Part -> String
+    step _ (Literal s) = pack (camel True (unpack s))
+    step s (PathParam key _) = s ++ "By" ++ pack (camel True (unpack key))
+    step s _ = s
+
+||| Render a route path with named captures such as `/notes/{id}`.
+export
+pathTemplate : Endpoint -> String
+pathTemplate op = "/" ++ joinBy "/" (mapMaybe part op.input.parts)
+  where
+    part : Part -> Maybe String
+    part (Literal s) = Just s
+    part (PathParam name _) = Just ("{" ++ name ++ "}")
+    part _ = Nothing
+
 ||| Look up an endpoint by its operation name at runtime.
 public export
 lookup : API -> String -> Maybe Endpoint
 lookup [] _ = Nothing
-lookup (op :: rest) key = if op.name == key then Just op else lookup rest key
+lookup (op :: rest) key = if operationName op == key then Just op else lookup rest key
 
 ||| Use `()` for no body or a JSON type for a required body.
 public export
@@ -36,23 +64,23 @@ data RequestBody : Type -> Type where
     NoBody : RequestBody ()
     AsJSON : (HasSchema a, FromJSON a, ToJSON a) => RequestBody a
 
-||| Define an operation with a request type and response.
+||| Define an operation, optionally overriding its derived name with `{name = "..."}`.
 public export
-endpoint : {b : Type} -> Method -> String -> (a : Type) -> RequestBody a => Output b -> API
-endpoint {b} verb name () @{NoBody} output = [EndpointDef name verb Skip b blank output False]
-endpoint {b} verb name a @{AsJSON} output = [EndpointDef name verb (Arg a) b (jsonBody a) output False]
+endpoint : {b : Type} -> {default "" name : String} -> Method -> (a : Type) -> RequestBody a => Output b -> API
+endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb Skip b blank output False]
+endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb (Arg a) b (jsonBody a) output False]
 
-||| End a route with its operation name and response.
+||| End a bodyless route with its response.
 public export
-GET, DELETE : {b : Type} -> String -> Output b -> API
-GET name = endpoint Get name ()
-DELETE name = endpoint Delete name ()
+GET, DELETE : {b : Type} -> {default "" name : String} -> Output b -> API
+GET {name} = endpoint {name} Get ()
+DELETE {name} = endpoint {name} Delete ()
 
 ||| Supply a JSON request type or `()` before the response.
 public export
-POST, PUT : {b : Type} -> String -> (a : Type) -> RequestBody a => Output b -> API
-POST = endpoint Post
-PUT = endpoint Put
+POST, PUT : {b : Type} -> {default "" name : String} -> (a : Type) -> RequestBody a => Output b -> API
+POST {name} = endpoint {name} Post
+PUT {name} = endpoint {name} Put
 
 ||| Accept either a single API or a group of APIs after a prefix.
 public export

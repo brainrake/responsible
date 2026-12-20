@@ -16,7 +16,7 @@ data Method
     | Other String
 
 
-export
+public export
 Show Method where
     show Get = "GET"
     show Head = "HEAD"

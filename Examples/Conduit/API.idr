@@ -112,40 +112,40 @@ endpoints =
         comment = wrapped Comment "comment"
         page = json ArticlePage 200 in
     "api" </>
-    [ "hello" </> GET "hello" (text 200)
+    [ "hello" </> GET (text 200)
     , "users" </>
-        [ POST "register" Registration (user 201)
-        , "login" </> POST "login" Login (user 200) ]
+        [ POST Registration (user 201)
+        , "login" </> POST Login (user 200) ]
     , "user" </> authenticated
-        [ GET "currentUser" (user 200)
-        , PUT "editUser" UserEdit (user 200) ]
+        [ GET (user 200)
+        , PUT UserEdit (user 200) ]
     , "profiles" </> str "username" </>
-        [ GET "profile" profile
+        [ GET profile
         , "follow" </> authenticated
-            [ POST "follow" () profile
-            , DELETE "unfollow" profile ] ]
-    , "tags" </> GET "tags" (wrapped (List String) "tags" 200)
+            [ POST () profile
+            , DELETE profile ] ]
+    , "tags" </> GET (wrapped (List String) "tags" 200)
     , "articles" </>
-        [ query Filters </> GET "listArticles" page
+        [ query Filters </> GET page
         , authenticated
-            [ POST "publish" Draft (article 201)
-            , "feed" </> pagination </> GET "feed" page ]
+            [ POST {name = "publish"} Draft (article 201)
+            , "feed" </> pagination </> GET page ]
         , str "slug" </>
-            [ GET "article" (article 200)
+            [ GET (article 200)
             , authenticated
-                [ PUT "editArticle" ArticleEdit (article 200)
-                , DELETE "deleteArticle" (empty 204)
+                [ PUT ArticleEdit (article 200)
+                , DELETE (empty 204)
                 , "favorite" </>
-                    [ POST "favorite" () (article 200)
-                    , DELETE "unfavorite" (article 200) ] ]
+                    [ POST () (article 200)
+                    , DELETE (article 200) ] ]
             , "comments" </>
-                [ GET "comments" (wrapped (List Comment) "comments" 200)
-                , authenticated [POST "addComment" Message (comment 201)]
+                [ GET (wrapped (List Comment) "comments" 200)
+                , authenticated [POST Message (comment 201)]
                 , nat "id" </>
-                    [ GET "comment" (comment 200)
+                    [ GET (comment 200)
                     , authenticated
-                        [ PUT "editComment" Message (comment 200)
-                        , DELETE "deleteComment" (empty 204) ] ] ] ] ] ]
+                        [ PUT Message (comment 200)
+                        , DELETE (empty 204) ] ] ] ] ] ]
 
 %runElab deriveClient "Conduit" `{endpoints}
 

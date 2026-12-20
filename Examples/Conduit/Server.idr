@@ -73,22 +73,22 @@ server = Server `{endpoints} `{UserRow} `{ConduitEffects}
 
 %runElab declareAPI server
 
-hello = pure ("Hello, Http! " ++ (context Request).path)
+getHello = pure ("Hello, Http! " ++ (context Request).path)
 
-register (MkRegistration name email password) = do
+postUsers (MkRegistration name email password) = do
     id <- nextId <$> readDB
     let user = MkUser (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
     saveUser (MkUserRow id user [] (== password)) True
 
-login (MkLogin email password) = do
+postLogin (MkLogin email password) = do
     db <- readDB
     case find (\u => u.user.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
         Just u => pure u.user
 
-currentUser = pure me.user
+getUser = pure me.user
 
-editUser (MkUserEdit name email password bio image) =
+putUser (MkUserEdit name email password bio image) =
     saveUser
         ({ user->username := trim (fromMaybe me.user.username name)
          , user->email := toLower (trim (fromMaybe me.user.email email))
@@ -98,16 +98,16 @@ editUser (MkUserEdit name email password bio image) =
          } me)
         False
 
-profile name = toProfile <$> findUser name
+getProfilesByUsername name = toProfile <$> findUser name
 
-follow = setFollowing True
-unfollow = setFollowing False
+postFollow = setFollowing True
+deleteFollow = setFollowing False
 
-tags = do
+getTags = do
     db <- readDB
     pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
-listArticles (MkFilters tag author fan limit offset) = do
+getArticles (MkFilters tag author fan limit offset) = do
     db <- readDB
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
                          maybe True (\name => map uid (byName db name) == Just a.author) author &&
@@ -115,7 +115,7 @@ listArticles (MkFilters tag author fan limit offset) = do
                          db.articles
     page limit offset matches
 
-feed (limit, offset) = do
+getFeed (limit, offset) = do
     db <- readDB
     page limit offset (filter (\a => elem a.author me.follows) db.articles)
 
@@ -127,9 +127,9 @@ publish draft = do
     insertArticle a
     toArticle a
 
-article slug = findArticle slug >>= toArticle
+getArticlesBySlug slug = findArticle slug >>= toArticle
 
-editArticle (slug, MkArticleEdit title desc body tags) = do
+putArticlesBySlug (slug, MkArticleEdit title desc body tags) = do
     a <- findArticle slug
     checkOwner a.author
     content <- validateDraft
@@ -147,24 +147,24 @@ editArticle (slug, MkArticleEdit title desc body tags) = do
     saveArticle updated
     toArticle updated
 
-deleteArticle slug = do
+deleteArticlesBySlug slug = do
     a <- findArticle slug
     checkOwner a.author
     removeArticle a
 
-favorite = setFavorite True
-unfavorite = setFavorite False
+postFavorite = setFavorite True
+deleteFavorite = setFavorite False
 
-comments slug = do
+getComments slug = do
     a <- findArticle slug
     traverse toComment a.comments
 
-comment (slug, id) = do
+getCommentsById (slug, id) = do
     a <- findArticle slug
     c <- findComment a id
     toComment c
 
-addComment (slug, MkMessage body) = do
+postComments (slug, MkMessage body) = do
     a <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
@@ -173,7 +173,7 @@ addComment (slug, MkMessage body) = do
     insertComment a c
     toComment c
 
-editComment (slug, (id, MkMessage body)) = do
+putCommentsById (slug, (id, MkMessage body)) = do
     a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
@@ -186,7 +186,7 @@ editComment (slug, (id, MkMessage body)) = do
     saveArticle ({ comments $= map (\x => if x.cid == id then updated else x) } a)
     toComment updated
 
-deleteComment (slug, id) = do
+deleteCommentsById (slug, id) = do
     a <- findArticle slug
     c <- findComment a id
     checkOwner c.author

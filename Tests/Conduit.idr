@@ -57,13 +57,13 @@ exercise : Client -> IO ()
 exercise client = do
     let guest = connectConduit client
     let aliceData = MkRegistration "alice" "a@example.test" "demo"
-    alice <- success (guest.register aliceData)
+    alice <- success (guest.postUsers aliceData)
     let author = asUser alice.token client
-    bob <- success (guest.register (MkRegistration "bob" "b@example.test" "demo"))
+    bob <- success (guest.postUsers (MkRegistration "bob" "b@example.test" "demo"))
     let reader = asUser bob.token client
     article <- success (author.publish (MkDraft "Hello Idris" "Intro" "First" ["idris", "idris"]))
     let slug = article.slug
-    comment <- success (reader.addComment (slug, MkMessage "Nice"))
+    comment <- success (reader.postComments (slug, MkMessage "Nice"))
     let cid = comment.id
     let spec = openAPI "Conduit" "1.0" endpoints
     articleProps <- responseProperties spec "/api/articles/{slug}"
@@ -71,11 +71,11 @@ exercise client = do
     draftSchema <- the (IO JSON) (value spec ["paths", "/api/articles", "post", "requestBody", "content",
                                              "application/json", "schema", "properties", "article"])
     runTests
-        [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.hello)
+        [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
         , check "literal path takes no argument" "/api/articles/feed?limit=10&offset=0"
-                (url (named endpoints "feed") (10, 0))
+                (url (named endpoints "getFeed") (10, 0))
         , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
-                (url (named endpoints "listArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
+                (url (named endpoints "getArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
         , do let Right (MkFilters tag author fan limit offset, []) =
                     (query Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
                     | _ => die "Failed to decode article filters"
@@ -89,9 +89,9 @@ exercise client = do
         , check "published article" ("Hello Idris", ["idris"], "alice")
                 (article.title, article.tagList, article.author.username)
         , checkArticleWire client slug
-        , do r <- success (guest.comment (slug, cid))
+        , do r <- success (guest.getCommentsById (slug, cid))
              check "Conduit: create users, article and comment" ("Nice", "bob") (r.body, r.author.username)
-        , do cs <- success (guest.comments slug)
+        , do cs <- success (guest.getComments slug)
              check "comments include the reader's comment" [(cid, "Nice", "bob")]
                    (map (\c => (c.id, c.body, c.author.username)) cs)
         , do [tag, _, _, limit, offset] <- the (IO (List JSON)) (value spec ["paths", "/api/articles", "get", "parameters"])
@@ -103,7 +103,9 @@ exercise client = do
         , do JObject follow <- the (IO JSON) (value spec ["paths", "/api/profiles/{username}/follow", "post"])
                  | _ => die "Expected a follow operation"
              check "bodyless POST omits OpenAPI requestBody" False (elem "requestBody" (map fst follow))
-        , check "OpenAPI comment operation" (the String "editComment")
+        , check "OpenAPI respects the explicit operation name" (the String "publish")
+                !(value spec ["paths", "/api/articles", "post", "operationId"])
+        , check "OpenAPI comment operation" (the String "putCommentsById")
                 !(value spec ["paths", "/api/articles/{slug}/comments/{id}", "put", "operationId"])
         , check "OpenAPI article author username" (the String "string")
                 !(value articleProps ["article", "properties", "author", "properties", "username", "type"])
@@ -122,63 +124,63 @@ exercise client = do
         , check "patch omission and explicit null on the wire" #"{"user":{"bio":null}}"#
                 (show (toJSON (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing)))
         , check "named comment URL" "/api/articles/hello%20world/comments/42"
-                (url (named endpoints "comment") ("hello world", 42))
-        , checkError "duplicate registration" 422 (guest.register aliceData)
-        , do r <- success (guest.login (MkLogin "a@example.test" "demo"))
+                (url (named endpoints "getCommentsById") ("hello world", 42))
+        , checkError "duplicate registration" 422 (guest.postUsers aliceData)
+        , do r <- success (guest.postLogin (MkLogin "a@example.test" "demo"))
              check "login" ("alice", "a@example.test", alice.token) (r.username, r.email, r.token)
-        , checkError "current user requires sign-in" 401 guest.currentUser
+        , checkError "current user requires sign-in" 401 guest.getUser
         , checkError "reject another user's email" 422
-                (author.editUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
-        , checkError "feed requires sign-in" 401 (guest.feed (20, 0))
-        , do _ <- success (author.editUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
-             r <- success (author.editUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
+                (author.putUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
+        , checkError "feed requires sign-in" 401 (guest.getFeed (20, 0))
+        , do _ <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
+             r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
              check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
-        , do r <- success author.currentUser
+        , do r <- success author.getUser
              check "stored account retains email and token" (alice.email, alice.token) (r.email, r.token)
-        , do r <- success (author.editUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
+        , do r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
              check "explicit null clears bio" Nothing r.bio
-        , do r <- success (reader.feed (20, 0))
+        , do r <- success (reader.getFeed (20, 0))
              check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
-        , check "profile URL" "/api/profiles/alice" (url (named endpoints "profile") "alice")
-        , do p <- success (reader.follow "alice")
+        , check "profile URL" "/api/profiles/alice" (url (named endpoints "getProfilesByUsername") "alice")
+        , do p <- success (reader.postFollow "alice")
              check "follow returns the public profile" ("alice", True, Nothing, Just "avatar")
                    (p.username, p.following, p.bio, p.image)
-        , do r <- success (reader.feed (20, 0))
+        , do r <- success (reader.getFeed (20, 0))
              check "feed includes followed author" (1, [(slug, "alice", True)])
                    (r.articlesCount, map feedSummary r.articles)
-        , do _ <- success (reader.favorite slug)
-             r <- success (reader.favorite slug)
+        , do _ <- success (reader.postFavorite slug)
+             r <- success (reader.postFavorite slug)
              check "favorites are idempotent" (True, 1) (r.favorited, r.favoritesCount)
-        , do r <- success (guest.listArticles (MkFilters (Just "idris") (Just "alice") (Just "bob") 0 0))
+        , do r <- success (guest.getArticles (MkFilters (Just "idris") (Just "alice") (Just "bob") 0 0))
              check "filtered count precedes pagination" (1, 0) (r.articlesCount, length r.articles)
-        , do tags <- success guest.tags
+        , do tags <- success guest.getTags
              check "published tags" ["idris"] tags
         , checkError "only author can update article" 403
-                     (reader.editArticle (slug, MkArticleEdit Nothing Nothing (Just "changed") Nothing))
+                     (reader.putArticlesBySlug (slug, MkArticleEdit Nothing Nothing (Just "changed") Nothing))
         , checkError "reject blank tag on publish" 422 (author.publish (MkDraft "New" "Intro" "Body" [" "]))
         , checkError "reject blank tag on edit" 422
-                (author.editArticle (slug, MkArticleEdit Nothing Nothing Nothing (Just [" "])))
-        , do original <- success (guest.article slug)
+                (author.putArticlesBySlug (slug, MkArticleEdit Nothing Nothing Nothing (Just [" "])))
+        , do original <- success (guest.getArticlesBySlug slug)
              check "rejected draft leaves article unchanged" ["idris"] original.tagList
-        , do _ <- success (author.editArticle (slug, MkArticleEdit Nothing Nothing (Just "édité") (Just ["api", "api"])))
-             r <- success (guest.article slug)
+        , do _ <- success (author.putArticlesBySlug (slug, MkArticleEdit Nothing Nothing (Just "édité") (Just ["api", "api"])))
+             r <- success (guest.getArticlesBySlug slug)
              check "edit preserves omitted fields and deduplicates tags"
                    ("Hello Idris", "Intro", "édité", ["api"]) (r.title, r.description, r.body, r.tagList)
-        , do publicView <- success (guest.article slug)
-             readerView <- success (reader.article slug)
+        , do publicView <- success (guest.getArticlesBySlug slug)
+             readerView <- success (reader.getArticlesBySlug slug)
              check "edited article resolves favorites for each viewer" (False, True, 1)
                    (publicView.favorited, readerView.favorited, readerView.favoritesCount)
-        , checkError "comment belongs to its own author" 403 (author.deleteComment (slug, cid))
-        , do r <- success (reader.editComment (slug, (cid, MkMessage "updated")))
+        , checkError "comment belongs to its own author" 403 (author.deleteCommentsById (slug, cid))
+        , do r <- success (reader.putCommentsById (slug, (cid, MkMessage "updated")))
              check "edit typed comment ID" (cid, "updated") (r.id, r.body)
-        , do success (reader.deleteComment (slug, cid))
-             checkError "delete comment" 404 (guest.comment (slug, cid))
-        , do cs <- success (guest.comments slug)
+        , do success (reader.deleteCommentsById (slug, cid))
+             checkError "delete comment" 404 (guest.getCommentsById (slug, cid))
+        , do cs <- success (guest.getComments slug)
              check "deleted comment leaves an empty list" 0 (length cs)
-        , do p <- success (reader.unfollow "alice")
+        , do p <- success (reader.deleteFollow "alice")
              check "unfollow returns the updated profile" False p.following
-        , do success (author.deleteArticle slug)
-             checkError "delete article" 404 (guest.article slug)
+        , do success (author.deleteArticlesBySlug slug)
+             checkError "delete article" 404 (guest.getArticlesBySlug slug)
         ]
 
 checkStore : IO Bool

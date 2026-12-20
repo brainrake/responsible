@@ -24,16 +24,26 @@ operations source = do
     let ref = IVar EmptyFC qualified
     ops <- the (Elab API) (check ref)
     when (null ops) $ fail "Cannot derive an empty API"
-    for ops $ \op => do
-        let key = op.name
-        unless (validName key) $ fail ("Invalid operation name: " ++ key)
-        unless (length (filter (\x => x.name == key) ops) == 1) $ fail ("Duplicate operation: " ++ key)
-        unless (length (filter (sameRoute op) ops) == 1) $ fail ("Duplicate route for " ++ key)
+    let entries = map (\op => (operationName op, op)) ops
+    for (zip [0 .. length ops `minus` 1] entries) $ \(i, key, op) => do
+        unless (validName key) $ fail ("Invalid operation name for " ++ routeLabel op ++ ": " ++ key)
+        let duplicates = filter (sameRoute op) ops
+        when (length duplicates > 1) $
+            fail ("Duplicate route: " ++ joinBy ", " (map routeLabel duplicates))
+        let clashes = [other | (name, other) <- entries, name == key]
+        when (length clashes > 1) $
+            fail ("Duplicate operation: " ++ key ++ "\n  " ++ joinBy "\n  " (map routeLabel clashes) ++
+                  "\nUse {name = \"myOperation\"} after the verb to give each route a distinct name.")
         when (length (filter isBody op.input.parts) > 1) $ fail ("Multiple bodies for " ++ key)
         let codes = map status op.output.responses
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
-        pure (key, op.protected, `(named ~(ref) ~(IPrimVal EmptyFC (Str key)) @{Oh}))
+        -- Avoid normalizing every preceding route name for each generated type.
+        pos <- quote i
+        pure (key, op.protected, `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
   where
+    routeLabel : Endpoint -> String
+    routeLabel op = show op.verb ++ " " ++ pathTemplate op
+
     isBody : Part -> Bool
     isBody (Body _) = True
     isBody _ = False

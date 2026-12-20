@@ -5,10 +5,6 @@ import Data.List
 import Data.Maybe
 import Data.String
 
-segment : Part -> Maybe String
-segment (Literal s) = Just s
-segment (PathParam name _) = Just ("{" ++ name ++ "}")
-segment _ = Nothing
 
 param : String -> String -> Bool -> JSON -> JSON
 param location name required schema =
@@ -53,7 +49,7 @@ operationDoc op =
         responses = [response code (catMaybes media) | (code, media) <- replies] ++
                     [response code [] | code <- errors, isNothing (lookup code replies)]
         fields =
-            [ ("operationId", JString op.name)
+            [ ("operationId", JString (operationName op))
             , ("parameters", JArray params)
             , ("responses", JObject responses)
             ] ++
@@ -70,10 +66,7 @@ operationDoc op =
 export
 openAPI : String -> String -> API -> JSON
 openAPI title version api =
-    let paths = grouped
-            [ ("/" ++ joinBy "/" (mapMaybe segment op.input.parts), operationDoc op)
-            | op <- api
-            ]
+    let paths = grouped [(pathTemplate op, operationDoc op) | op <- api]
         auth = JObject
             [ ("type", JString "apiKey")
             , ("in", JString "header")
