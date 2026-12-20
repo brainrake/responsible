@@ -70,17 +70,29 @@ endpoint : {b : Type} -> {default "" name : String} -> Method -> (a : Type) -> R
 endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb Skip b blank output False]
 endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb (Arg a) b (jsonBody a) output False]
 
-||| End a bodyless route with its response.
+||| End a bodyless route with a response, defaulting to 200.
 public export
-GET, DELETE : {b : Type} -> {default "" name : String} -> Output b -> API
-GET {name} = endpoint {name} Get ()
-DELETE {name} = endpoint {name} Delete ()
+GET, DELETE : {b : Type} -> {default "" name : String} -> {default 200 status : Int} -> (Int -> Output b) -> API
+GET {name} {status} out = endpoint {name} Get () (out status)
+DELETE {name} {status} out = endpoint {name} Delete () (out status)
 
-||| Supply a JSON request type or `()` before the response.
+||| Default to 201 for JSON submissions and 200 for bodyless actions.
 public export
-POST, PUT : {b : Type} -> {default "" name : String} -> (a : Type) -> RequestBody a => Output b -> API
-POST {name} = endpoint {name} Post
-PUT {name} = endpoint {name} Put
+postStatus : RequestBody a -> Int
+postStatus NoBody = 200
+postStatus AsJSON = 201
+
+||| Submit a JSON body or `()`, overriding the default with `{status = 202}`.
+public export
+POST : {b : Type} -> {default "" name : String} -> (a : Type) -> {auto body : RequestBody a} ->
+       {default (postStatus body) status : Int} -> (Int -> Output b) -> API
+POST {name} a {body} {status} out = endpoint {name} Post a @{body} (out status)
+
+||| Supply a JSON body or `()` and a response, defaulting to 200.
+public export
+PUT : {b : Type} -> {default "" name : String} -> {default 200 status : Int} ->
+      (a : Type) -> RequestBody a => (Int -> Output b) -> API
+PUT {name} {status} a out = endpoint {name} Put a (out status)
 
 ||| Accept either a single API or a group of APIs after a prefix.
 public export

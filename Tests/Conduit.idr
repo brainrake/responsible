@@ -53,6 +53,9 @@ checkArticleWire client slug = do
 feedSummary : Article -> (String, String, Bool)
 feedSummary a = (a.slug, a.author.username, a.author.following)
 
+asUser : String -> Client -> ConduitClient
+asUser token = connectConduit . withHeader ("Authorization", "Token " ++ token)
+
 exercise : Client -> IO ()
 exercise client = do
     let guest = connectConduit client
@@ -103,6 +106,9 @@ exercise client = do
         , do JObject follow <- the (IO JSON) (value spec ["paths", "/api/profiles/{username}/follow", "post"])
                  | _ => die "Expected a follow operation"
              check "bodyless POST omits OpenAPI requestBody" False (elem "requestBody" (map fst follow))
+        , check "OpenAPI POST default and login override" (the String "HTTP 201", the String "HTTP 200")
+                (!(value spec ["paths", "/api/users", "post", "responses", "201", "description"]),
+                 !(value spec ["paths", "/api/users/login", "post", "responses", "200", "description"]))
         , check "OpenAPI respects the explicit operation name" (the String "publish")
                 !(value spec ["paths", "/api/articles", "post", "operationId"])
         , check "OpenAPI comment operation" (the String "putCommentsById")

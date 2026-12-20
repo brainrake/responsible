@@ -8,9 +8,9 @@ import Responsible.API.Literals
 public export
 endpoints : API
 endpoints = "hello" </>
-    [ GET (text 200)
-    , "post-here" </> POST {name = "postHere"} () (text 200)
-    , str "name" </> GET (text 200)
+    [ GET text
+    , "post-here" </> POST {name = "postHere"} () text
+    , str "name" </> GET text
     ]
 
 server : ServerSpec

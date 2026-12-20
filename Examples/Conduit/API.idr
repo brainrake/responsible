@@ -107,48 +107,44 @@ public export
 endpoints : API
 endpoints =
     let user = wrapped User "user"
-        profile = wrapped Profile "profile" 200
+        profile = wrapped Profile "profile"
         article = wrapped Article "article"
         comment = wrapped Comment "comment"
-        page = json ArticlePage 200 in
+        page = json ArticlePage in
     "api" </>
-    [ "hello" </> GET (text 200)
+    [ "hello" </> GET text
     , "users" </>
-        [ POST Registration (user 201)
-        , "login" </> POST Login (user 200) ]
+        [ POST Registration user
+        , "login" </> POST {status = 200} Login user ]
     , "user" </> authenticated
-        [ GET (user 200)
-        , PUT UserEdit (user 200) ]
+        [ GET user
+        , PUT UserEdit user ]
     , "profiles" </> str "username" </>
         [ GET profile
         , "follow" </> authenticated
             [ POST () profile
             , DELETE profile ] ]
-    , "tags" </> GET (wrapped (List String) "tags" 200)
+    , "tags" </> GET (wrapped (List String) "tags")
     , "articles" </>
         [ query Filters </> GET page
         , authenticated
-            [ POST {name = "publish"} Draft (article 201)
+            [ POST {name = "publish"} Draft article
             , "feed" </> pagination </> GET page ]
         , str "slug" </>
-            [ GET (article 200)
+            [ GET article
             , authenticated
-                [ PUT ArticleEdit (article 200)
-                , DELETE (empty 204)
+                [ PUT ArticleEdit article
+                , DELETE noContent
                 , "favorite" </>
-                    [ POST () (article 200)
-                    , DELETE (article 200) ] ]
+                    [ POST () article
+                    , DELETE article ] ]
             , "comments" </>
-                [ GET (wrapped (List Comment) "comments" 200)
-                , authenticated [POST Message (comment 201)]
+                [ GET (wrapped (List Comment) "comments")
+                , authenticated [POST Message comment]
                 , nat "id" </>
-                    [ GET (comment 200)
+                    [ GET comment
                     , authenticated
-                        [ PUT Message (comment 200)
-                        , DELETE (empty 204) ] ] ] ] ] ]
+                        [ PUT Message comment
+                        , DELETE noContent ] ] ] ] ] ]
 
 %runElab deriveClient "Conduit" `{endpoints}
-
-export
-asUser : String -> Client -> ConduitClient
-asUser token = connectConduit . withHeader ("Authorization", "Token " ++ token)

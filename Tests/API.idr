@@ -34,15 +34,15 @@ commentPath : Input (Arg (String, Nat))
 commentPath = path "slug" </> "comments" </> path "id"
 
 replies : API
-replies = str "slug" </> "comments" </> nat "id" </> nat "reply" </> GET (text 200)
+replies = str "slug" </> "comments" </> nat "id" </> nat "reply" </> GET text
 
 public export
 spec : API
 spec = "notes" </>
-    [ "search" </> query Search </> GET (text 200)
-    , "viewer" </> GET (json (Maybe String) 200)
-    , nat "id" </> GET (optional (json String 200))
-    , authenticated [POST {name = "writeNote"} String (json String 201)]
+    [ "search" </> query Search </> GET text
+    , "viewer" </> GET (json (Maybe String))
+    , nat "id" </> GET (optional (json String))
+    , authenticated [POST {name = "writeNote", status = 202} String (json String)]
     ]
 
 %runElab deriveClient "Notes" `{spec}
@@ -90,15 +90,15 @@ failing "Mismatch between"
     badClient client = client.getNotesById True
 
 duplicate : API
-duplicate = "same" </> [GET (empty 204), GET (empty 204)]
+duplicate = "same" </> [GET noContent, GET noContent]
 
 failing "Duplicate route: GET /same"
     %runElab deriveClient "Duplicate" `{Tests.API.duplicate}
 
 collision : API
 collision = "api" </>
-    [ "users" </> str "user" </> "recent-posts" </> GET (text 200)
-    , "tags" </> str "tag" </> "recent_posts" </> GET (text 200)
+    [ "users" </> str "user" </> "recent-posts" </> GET text
+    , "tags" </> str "tag" </> "recent_posts" </> GET text
     ]
 
 failing "Duplicate operation: getRecentPosts"
@@ -136,8 +136,11 @@ apiTests = do
                 (commentPath.read ["hello world", "42"] (requestFromTarget Get "/" [] ""))
         , check "inferred captures reject invalid numbers" (Left "Invalid path parameter: id")
                 (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))
-        , do let response = (text 202).encode "hello"
-             check "text status and body" (202, "hello") (response.code, response.body)
+        , check "default response codes" [200, 201, 200, 200, 200, 204]
+                [r.status | ops <- [GET text, POST String text, POST () text, PUT String text, DELETE text, DELETE noContent],
+                            op <- ops, r <- op.output.responses]
+        , check "override keeps optional 404" [404, 206]
+                [r.status | op <- GET {status = 206} (optional text), r <- op.output.responses]
         , do Right text <- notes.getSearch (Find "A + B & café") | Left err => check "search" "success" (show err)
              check "single required query field round trip" "A + B & café" text
         , do Right r <- request client Get "/notes/search?term=" | Left err => check "empty query" "success" (show err)
@@ -157,6 +160,8 @@ apiTests = do
              check "public handler sees signed-in principal" (Just "alice") user
         , do Right user <- guest.getViewer | Left err => check "guest" "success" (show err)
              check "public handler sees anonymous request" Nothing user
+        , do Right r <- raw client (named spec "writeNote") "hello" | Left err => check "status" "success" (show err)
+             check "server uses the POST override" 202 r.code
         , do Right text <- notes.writeNote "hello" | Left err => check "write" "success" (show err)
              check "protected handler receives scoped principal" "alice: hello" text
         , do Right r <- request client Post "/notes" | Left err => check "media" "success" (show err)
