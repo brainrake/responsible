@@ -15,9 +15,13 @@ Without Nix, use Idris 2 (tested with 0.8.0), `contrib` and `network`.
 ./run.sh    # Build and start Hello
 ```
 
-Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port printed by the server. [Hello](Examples/Hello.idr) shows how to write routes without reflection.
+Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port printed by the server. Compare [Hello](Examples/Hello.idr) (plain routes) with [HelloAPI](Examples/HelloAPI.idr) (same routes, generated client). [HelloNode](Examples/HelloNode.idr) uses the optional `../idris-nodejs` checkout.
 
 ## Shared contract
+
+For public routes, [HelloAPI](Examples/HelloAPI.idr) uses `derivePublicAPI` to generate the client and handler signatures. After the handlers, ``%runElab exportAPI "api" `{contract}`` binds them and exports `api`.
+
+Use `deriveAPI` for a standalone client:
 
 ```idris
 module Notes

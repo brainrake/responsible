@@ -3,8 +3,12 @@ module Control.App.Http.Derive
 import public Language.Reflection
 import public Control.App.Http.Contract
 import Control.App
+import Control.App.Context
+import Control.App.Http.Api
 import Control.App.Http.Client
+import Control.App.Http.Route
 import Data.Http.Method
+import Data.Http.Request
 
 import Data.List
 import Data.String
@@ -14,10 +18,17 @@ import Data.String
 ident : String -> Name
 ident = UN . Basic
 
+validName : String -> Bool
+validName name = case unpack name of
+    [] => False
+    c :: cs => isLower c && all (\ch => isAlphaNum ch || ch == '_') cs
 
 -- Only names are generated. All field types and HTTP semantics reduce through
 -- ordinary Idris definitions shared with the reflection-free API.
-operations : Name -> Elab (List (String, Bool, TTImp))
+Operations : Type
+Operations = List (String, Bool, TTImp)
+
+operations : Name -> Elab Operations
 operations source = do
     [(qualified, _)] <- getType source | _ => fail "Expected one unambiguous API declaration"
     let ref = IVar EmptyFC qualified
@@ -25,7 +36,7 @@ operations source = do
     when (null ops) $ fail "Cannot derive an empty API"
     for ops $ \op => do
         let key = op.name
-        unless (valid (unpack key)) $ fail ("Invalid operation name: " ++ key)
+        unless (validName key) $ fail ("Invalid operation name: " ++ key)
         unless (length (filter (\x => x.name == key) ops) == 1) $ fail ("Duplicate operation: " ++ key)
         unless (length (filter (sameRoute op) ops) == 1) $ fail ("Duplicate route for " ++ key)
         when (length (filter isBody op.input.parts) > 1) $ fail ("Multiple bodies for " ++ key)
@@ -33,9 +44,6 @@ operations source = do
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
         pure (key, op.protected, `(named ~(ref) ~(IPrimVal EmptyFC (Str key)) @{Oh}))
   where
-    valid : List Char -> Bool
-    valid [] = False
-    valid (c :: cs) = isLower c && all (\ch => isAlphaNum ch || ch == '_') cs
     isBody : Part -> Bool
     isBody (Body _) = True
     isBody _ = False
@@ -46,41 +54,55 @@ operations source = do
     sameRoute : Endpoint -> Endpoint -> Bool
     sameRoute x y = x.verb == y.verb && mapMaybe path x.input.parts == mapMaybe path y.input.parts
 
+clientDecls : String -> Operations -> List Decl
+clientDecls label ops =
+    let recordName = ident (label ++ "Client")
+        ctor = ident ("Mk" ++ label ++ "Client")
+        fields = map (\(n, _, op) => MkIField EmptyFC MW ExplicitArg (ident n) `(ClientFn ~(op))) ops
+        fn = ident ("connect" ++ label)
+        ty = `(Client -> ~(IVar EmptyFC recordName))
+        client = IVar EmptyFC (ident "transportClient")
+        rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\(_, _, op) => `(call ~(client) ~(op))) ops) in
+    [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
+    , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
+    , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
+    ]
+
+handlerDecls : TTImp -> TTImp -> Operations -> List Decl
+handlerDecls user deps = map $ \(n, _, op) =>
+    let ty = `({0 e : List Error} -> (~(deps) e) => Handler ~(user) e ~(op)) in
+    IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty)))
+
 ||| Validate a contract and generate a flat client record and connector.
 export
 deriveAPI : String -> Name -> Elab ()
-deriveAPI label source = do
-    ops <- operations source
-    let recordName = ident (label ++ "Client")
-    let ctor = ident ("Mk" ++ label ++ "Client")
-    let fields = map (\(n, _, op) => MkIField EmptyFC MW ExplicitArg (ident n) `(ClientFn ~(op))) ops
-    declare [IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing
-                (MkRecord EmptyFC recordName [] [] ctor fields)]
-    let fn = ident ("connect" ++ label)
-    let ty = `(Client -> ~(IVar EmptyFC recordName))
-    let client = IVar EmptyFC (ident "transportClient")
-    let rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\(_, _, op) => `(call ~(client) ~(op))) ops)
-    declare [IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty))),
-             IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]]
+deriveAPI label source = declare (clientDecls label !(operations source))
 
 
 ||| Declare handler signatures using the server's principal and effect requirements.
 export
 declareHandlers : Name -> Name -> Name -> Elab ()
-declareHandlers source principal needs = do
-    ops <- operations source
-    let user = IVar EmptyFC principal
-    let deps = IVar EmptyFC needs
-    claims <- for ops $ \(n, _, op) => do
-        let ty = `({0 e : List Error} -> (~(deps) e) => Handler ~(user) e ~(op))
-        pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
-    declare claims
+declareHandlers source principal needs =
+    declare (handlerDecls (IVar EmptyFC principal) (IVar EmptyFC needs) !(operations source))
 
-||| Bind each operation to its named handler in the current namespace.
-export
-bindAPI : Name -> Elab (List (Bound principal e))
-bindAPI source = do
+publicOperations : Name -> Elab Operations
+publicOperations source = do
     ops <- operations source
+    for_ ops $ \(name, secure, _) =>
+        when secure $ fail ("Protected operation in public API: " ++ name)
+    pure ops
+
+||| Derive a client and request-aware handlers for a public-only contract.
+export
+derivePublicAPI : String -> Name -> Elab ()
+derivePublicAPI label source = do
+    ops <- publicOperations source
+    -- Keep client projections out of the handlers' namespace.
+    declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
+    declare (handlerDecls `(Void) `(Context Request) ops)
+
+bindingsFor : Operations -> Elab TTImp
+bindingsFor ops = do
     bindings <- for ops $ \(n, secure, op) => do
         handler <- inCurrentNS (ident n)
         -- A type claim without a definition still appears in getType. A defined
@@ -90,4 +112,34 @@ bindAPI source = do
         let ref = IVar EmptyFC handler
         let body = if secure then ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref else ref
         pure `(Bind ~(op) ~(body))
-    check $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
+    pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
+
+||| Bind each operation to its named handler in the current namespace.
+export
+bindAPI : Name -> Elab (List (Bound principal e))
+bindAPI source = operations source >>= bindingsFor >>= check
+
+exportDefinition : String -> TTImp -> TTImp -> Elab ()
+exportDefinition name ty body = do
+    unless (validName name) $ fail ("Invalid API name: " ++ name)
+    let fn = ident name
+    declare [ IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
+            , IDef EmptyFC fn [PatClause EmptyFC (IVar EmptyFC fn) body] ]
+
+||| Bind public handlers and export the resulting API under the given name.
+export
+exportAPI : String -> Name -> Elab ()
+exportAPI name source = do
+    bindings <- publicOperations source >>= bindingsFor
+    let ty = `({0 e : List Error} -> Routing e => Api e)
+    exportDefinition name ty `(servePublic ~(bindings))
+
+||| Export a dispatcher taking a Maybe principal, using the same arguments as `declareHandlers`.
+export
+exportAPIWith : String -> Name -> Name -> Name -> Elab ()
+exportAPIWith name source principal needs = do
+    bindings <- operations source >>= bindingsFor
+    let user = IVar EmptyFC principal
+    let deps = IVar EmptyFC needs
+    let ty = `({0 e : List Error} -> Has [Routing, ~(deps)] e => Maybe ~(user) -> Api e)
+    exportDefinition name ty `(\viewer => serve viewer ~(bindings))

@@ -5,6 +5,7 @@ import Control.App.Http.Derive
 import Control.App.Http.Test
 import Data.Http.DeriveJSON
 import Data.Http.DeriveQuery
+import Examples.HelloAPI
 
 %language ElabReflection
 
@@ -60,7 +61,7 @@ namespace Server
     writeNote text = pure (context Principal ++ ": " ++ text)
 
     export
-    runAPI : Has [Context Request, State Route String, Exception NoRoute] e => Maybe String -> Api e
+    runAPI : Routing e => Maybe String -> Api e
     runAPI viewer = serve viewer (%runElab bindAPI `{spec})
 
 failing "Can't find an implementation for Context"
@@ -73,6 +74,9 @@ namespace Incomplete
         incomplete : List (Bound String Init)
         incomplete = %runElab bindAPI `{spec}
 
+    failing "Missing handler: hello"
+        %runElab exportAPI "incompleteAPI" `{Examples.HelloAPI.contract}
+
 failing "Mismatch between"
     badClient : NotesClient -> ClientResult (Maybe String)
     badClient client = client.lookupNote True
@@ -83,13 +87,23 @@ duplicate = GET "first" (s "same") (emptyAt 204) ++ GET "second" (s "same") (emp
 failing "Duplicate route"
     %runElab deriveAPI "Duplicate" `{ContractTests.duplicate}
 
+failing "Protected operation in public API: writeNote"
+    %runElab derivePublicAPI "PublicNotes" `{ContractTests.spec}
+
+failing "Protected operation in public API: writeNote"
+    %runElab exportAPI "notesAPI" `{ContractTests.spec}
+
 export
 contractTests : IO ()
 contractTests = do
     let client = localClient (\req => perform req (runAPI (Just "alice")))
     let notes = connectNotes client
+    let greetings = connectHello (localClient (\req => perform req Examples.HelloAPI.api))
     runTests
-        [ check "schema-only derivation keeps nullable fields required"
+        [ check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.hello))
+        , check "Hello POST" "Hello, Http! /hello/post-here" (either show id !(greetings.postHere))
+        , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.greet "Ada Lovelace"))
+        , check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
         , check "inferred captures render by type" ["hello world", "comments", "42"]
                 (commentPath.write ("hello world", 42)).segments

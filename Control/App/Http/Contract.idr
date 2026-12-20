@@ -96,8 +96,7 @@ hasBody _ = False
 
 ||| Dispatch in order, supplying the principal only to protected handlers.
 export
-serve : {principal : Type} -> Has [Context Request, State Route String, Exception NoRoute] e =>
-        Maybe principal -> List (Bound principal e) -> Api e
+serve : {principal : Type} -> Routing e => Maybe principal -> List (Bound principal e) -> Api e
 serve user bindings = Control.App.Http.Route.concat (map dispatch bindings)
   where
     dispatch : Bound principal e -> Api e
@@ -116,3 +115,8 @@ serve user bindings = Control.App.Http.Route.concat (map dispatch bindings)
                 | Left msg => pure (badRequest (JObject [("error", JString msg)]))
                 | Right _ => pure serverError
             invoke user op handler args
+
+||| Serve public handlers without a principal.
+export
+servePublic : Routing e => List (Bound Void e) -> Api e
+servePublic = serve Nothing
