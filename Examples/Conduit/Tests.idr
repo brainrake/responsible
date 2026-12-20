@@ -61,7 +61,7 @@ exercise client = do
     let author = asUser alice.token client
     bob <- success (guest.register (Register "bob" "b@example.test" "demo"))
     let reader = asUser bob.token client
-    article <- success (author.publish (Publish "Hello Idris" "Intro" "First" ["idris"]))
+    article <- success (author.publish (Publish "Hello Idris" "Intro" "First" ["idris", "idris"]))
     let slug = article.slug
     comment <- success (reader.addComment (slug, Say "Nice"))
     let cid = comment.id
@@ -122,10 +122,14 @@ exercise client = do
         , do r <- success (guest.login (SignIn "a@example.test" "demo"))
              check "login" ("alice", "a@example.test", alice.token) (r.username, r.email, r.token)
         , checkError "current user requires sign-in" 401 guest.currentUser
+        , checkError "reject another user's email" 422
+                (author.editUser (EditUser Nothing (Just "B@example.test") Nothing Nothing Nothing))
         , checkError "feed requires sign-in" 401 (guest.feed (20, 0))
         , do _ <- success (author.editUser (EditUser Nothing Nothing Nothing (Just (Just "hi")) Nothing))
              r <- success (author.editUser (EditUser Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
              check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
+        , do r <- success author.currentUser
+             check "stored account retains email and token" (alice.email, alice.token) (r.email, r.token)
         , do r <- success (author.editUser (EditUser Nothing Nothing Nothing (Just Nothing) Nothing))
              check "explicit null clears bio" Nothing r.bio
         , do r <- success (reader.feed (20, 0))
@@ -145,9 +149,19 @@ exercise client = do
              check "published tags" ["idris"] tags
         , checkError "only author can update article" 403
                      (reader.editArticle (slug, EditArticle Nothing Nothing (Just "changed") Nothing))
-        , do _ <- success (author.editArticle (slug, EditArticle Nothing Nothing (Just "édité") Nothing))
+        , checkError "reject blank tag on publish" 422 (author.publish (Publish "New" "Intro" "Body" [" "]))
+        , checkError "reject blank tag on edit" 422
+                (author.editArticle (slug, EditArticle Nothing Nothing Nothing (Just [" "])))
+        , do original <- success (guest.article slug)
+             check "rejected draft leaves article unchanged" ["idris"] original.tagList
+        , do _ <- success (author.editArticle (slug, EditArticle Nothing Nothing (Just "édité") (Just ["api", "api"])))
              r <- success (guest.article slug)
-             check "article edit persists" "édité" r.body
+             check "edit preserves omitted fields and deduplicates tags"
+                   ("Hello Idris", "Intro", "édité", ["api"]) (r.title, r.description, r.body, r.tagList)
+        , do publicView <- success (guest.article slug)
+             readerView <- success (reader.article slug)
+             check "edited article resolves favorites for each viewer" (False, True, 1)
+                   (publicView.favorited, readerView.favorited, readerView.favoritesCount)
         , checkError "comment belongs to its own author" 403 (author.deleteComment (slug, cid))
         , do r <- success (reader.editComment (slug, (cid, Say "updated")))
              check "edit typed comment ID" (cid, "updated") (r.id, r.body)

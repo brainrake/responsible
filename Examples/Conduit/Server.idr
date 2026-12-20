@@ -13,10 +13,8 @@ import System.Clock
 record User where
     constructor MkUser
     uid : Nat
-    username, email : String
-    bio, image : Maybe String
+    info : UserInfo
     follows : List Nat
-    token : String
     accepts : String -> Bool
 
 record Comment where
@@ -27,8 +25,8 @@ record Comment where
 record Article where
     constructor MkArticle
     aid, author : Nat
-    slug, title, description, body : String
-    tags : List String
+    slug : String
+    content : Draft
     createdAt, updatedAt : String
     favorites : List Nat
     comments : List Comment
@@ -69,9 +67,6 @@ timestamp clock =
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
-userInfo : User -> UserInfo
-userInfo u = MkUserInfo u.username u.email u.bio u.image u.token
-
 record View where
     constructor Viewing
     store : IORef Database
@@ -89,7 +84,7 @@ me : Context User e => User
 me = context User
 
 userProfile : View -> User -> Profile
-userProfile v u = MkProfile u.username u.bio u.image (maybe False (elem u.uid . follows) v.viewer)
+userProfile v u = MkProfile u.info.username u.info.bio u.info.image (maybe False (elem u.uid . follows) v.viewer)
 
 authorProfile : Exception Response e => View -> Nat -> App e Profile
 authorProfile v uid = case find ((== uid) . User.uid) v.db.users of
@@ -105,7 +100,8 @@ articleInfo : Exception Response e => View -> Article -> App e ArticleInfo
 articleInfo v a = do
     author <- authorProfile v a.author
     let favorited = maybe False (\u => elem u.uid a.favorites) v.viewer
-    pure (MkArticleInfo a.slug a.title a.description a.body a.tags a.createdAt a.updatedAt
+    let Publish title desc body tags = a.content
+    pure (MkArticleInfo a.slug title desc body tags a.createdAt a.updatedAt
                         favorited (length a.favorites) author)
 
 problem : Int -> String -> String -> Response
@@ -121,7 +117,7 @@ isBlank s = trim s == ""
 authenticate : Request -> Database -> Maybe User
 authenticate req db = do
     credential <- lookupHeader "Authorization" req.headers
-    find (\u => credential == "Token " ++ u.token) db.users
+    find (\u => credential == "Token " ++ u.info.token) db.users
 
 save : CanIO e => View -> Database -> App e ()
 save v db = primIO (writeIORef v.store db)
@@ -133,21 +129,21 @@ replaceUser db u =
 saveUser : Needs e => View -> User -> Bool -> App e UserInfo
 saveUser v u fresh = do
     let others = filter ((/= u.uid) . uid) v.db.users
-    when (isBlank u.username || isBlank u.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
-    when (any ((== u.username) . User.username) others) $ throw (problem 422 "username" "has already been taken")
-    when (any ((== u.email) . User.email) others) $ throw (problem 422 "email" "has already been taken")
+    when (isBlank u.info.username || isBlank u.info.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
+    when (any (\other => other.info.username == u.info.username) others) $ throw (problem 422 "username" "has already been taken")
+    when (any (\other => other.info.email == u.info.email) others) $ throw (problem 422 "email" "has already been taken")
     save v (if fresh
         then { nextId $= S
              , users := u :: others
              } v.db
         else replaceUser v.db u)
-    pure (userInfo u)
+    pure u.info
 
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
 byName : Database -> String -> Maybe User
-byName db name = find ((== name) . User.username) db.users
+byName db name = find (\u => u.info.username == name) db.users
 
 require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
@@ -159,6 +155,12 @@ setFollowing add name = do
     let updated = { follows $= membership add target.uid } me
     save view (replaceUser view.db updated)
     pure (userProfile ({ viewer := Just updated } view) target)
+
+validateDraft : Exception Response e => Draft -> App e Draft
+validateDraft draft = do
+    when (any isBlank (draft.title :: draft.description :: draft.body :: draft.tagList)) $
+        throw (invalid "Article fields cannot be blank")
+    pure ({ tagList $= nub } draft)
 
 slugify : Nat -> String -> String
 slugify aid title =
@@ -201,24 +203,25 @@ server = Handlers `{contract} `{User} `{Needs}
 
 hello = pure ("Hello, Http! " ++ (context Request).path)
 
-register (Register name email password) =
-    saveUser view (MkUser view.db.nextId (trim name) (toLower (trim email)) Nothing Nothing []
-                     ("demo-" ++ show view.db.nextId) (== password)) True
+register (Register name email password) = do
+    let id = view.db.nextId
+    let info = MkUserInfo (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
+    saveUser view (MkUser id info [] (== password)) True
 
 login (SignIn email password) =
-    case find (\u => u.email == toLower (trim email) && u.accepts password) view.db.users of
+    case find (\u => u.info.email == toLower (trim email) && u.accepts password) view.db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
-        Just u => pure (userInfo u)
+        Just u => pure u.info
 
-currentUser = pure (userInfo me)
+currentUser = pure me.info
 
 editUser (EditUser name email password bio image) =
     saveUser view
-        ({ username := trim (fromMaybe me.username name)
-         , email := toLower (trim (fromMaybe me.email email))
+        ({ info->username := trim (fromMaybe me.info.username name)
+         , info->email := toLower (trim (fromMaybe me.info.email email))
          , accepts := maybe me.accepts (\p => (== p)) password
-         , bio := fromMaybe me.bio bio
-         , image := fromMaybe me.image image
+         , info->bio := fromMaybe me.info.bio bio
+         , info->image := fromMaybe me.info.image image
          } me)
         False
 
@@ -230,10 +233,10 @@ legacyProfile = Server.profile
 legacyFollow = setFollowing True
 legacyUnfollow = setFollowing False
 
-tags = pure (nub (concatMap Article.tags view.db.articles))
+tags = pure (nub (concatMap (\a => a.content.tagList) view.db.articles))
 
 listArticles (FilterBy tag author fan limit offset) = do
-    let matches = filter (\a => maybe True (\t => elem t a.tags) tag &&
+    let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
                          maybe True (\name => map uid (byName view.db name) == Just a.author) author &&
                          maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName view.db name)) fan)
                          view.db.articles
@@ -242,9 +245,10 @@ listArticles (FilterBy tag author fan limit offset) = do
 feed (limit, offset) =
     page view limit offset (filter (\a => elem a.author me.follows) view.db.articles)
 
-publish (Publish title desc body tags) = do
-    when (any isBlank (title :: desc :: body :: tags)) $ throw (invalid "Article fields cannot be blank")
-    let a = MkArticle view.db.nextId me.uid (slugify view.db.nextId title) title desc body (nub tags) view.now view.now [] []
+publish draft = do
+    content <- validateDraft draft
+    let id = view.db.nextId
+    let a = MkArticle id me.uid (slugify id content.title) content view.now view.now [] []
     save view
         ({ nextId $= S
          , articles $= (a ::)
@@ -256,17 +260,17 @@ article slug = findArticle view slug >>= articleInfo view
 editArticle (slug, EditArticle title desc body tags) = do
     a <- findArticle view slug
     checkOwner a.author
-    let name = fromMaybe a.title title
+    content <- validateDraft
+        ({ title := fromMaybe a.content.title title
+         , description := fromMaybe a.content.description desc
+         , body := fromMaybe a.content.body body
+         , tagList := fromMaybe a.content.tagList tags
+         } a.content)
     let updated =
-            { title := name
-            , slug := slugify a.aid name
-            , description := fromMaybe a.description desc
-            , body := fromMaybe a.body body
-            , tags := nub (fromMaybe a.tags tags)
+            { content := content
+            , slug := slugify a.aid content.title
             , updatedAt := view.now
             } a
-    when (any isBlank (updated.title :: updated.description :: updated.body :: updated.tags)) $
-        throw (invalid "Article fields cannot be blank")
     saveArticle view updated
     articleInfo view updated
 
