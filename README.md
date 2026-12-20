@@ -49,7 +49,7 @@ notes = group "notes"
 
 ## Conduit
 
-[Models](Examples/Conduit/Model.idr) · [Contract](Examples/Conduit/API.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Examples/Conduit/Tests.idr)
+[Models](Examples/Conduit/Model.idr) · [Contract](Examples/Conduit/API.idr) · [Store](Examples/Conduit/Store.idr) · [Handlers](Examples/Conduit/Server.idr) · [Client tests](Examples/Conduit/Tests.idr)
 
 Conduit's `Handlers` spec generates a dispatcher that takes `Maybe User`. Only protected handlers receive `Context User`.
 

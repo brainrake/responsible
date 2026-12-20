@@ -6,6 +6,7 @@ import Control.App.Http.Test
 import Data.List
 import Examples.Conduit.API
 import Examples.Conduit.Server
+import Examples.Conduit.Store
 import System
 
 success : ClientResult a -> IO a
