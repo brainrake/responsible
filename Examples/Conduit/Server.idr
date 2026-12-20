@@ -325,8 +325,7 @@ api = do
     req <- getRequest
     now <- primIO (clockTime UTC)
     let v = Viewing ref db (authenticate req db) (timestamp now)
-    header (allowOrigin "*") $
-        Control.App.handle (the (Api (Response :: e)) (newContext v (dispatch v.viewer))) pure pure
+    header (allowOrigin "*") $ respond $ newContext v $ dispatch v.viewer
 
 main : IO ()
 main = do

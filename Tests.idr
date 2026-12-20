@@ -16,7 +16,7 @@ failing "Can't find an implementation for PrimIO"
     bypassLogger = primIO (putStrLn "unscoped")
 
 logged : Log e => Api e
-logged = Control.App.handle (the (Api (Response :: e)) action) pure pure
+logged = respond action
   where
     action : Log es => Api es
     action = do
@@ -120,6 +120,8 @@ main = do
         , do r <- perform (requestFromTarget Get "/context" [] "") $ newContext "reader" $
                     pure (ok (context String ++ (context Request).path))
              check "direct context access by type" "reader/context" r.body
+        , do r <- perform (requestFromTarget Get "/" [] "") $ respond (throw (badRequest "invalid"))
+             check "respond preserves a thrown response" (400, "invalid") (r.code, r.body)
         , do messages <- newIORef []
              r <- perform (requestFromTarget Get "/" [] "") $
                     withLogger (\msg => modifyIORef messages (++ [msg])) logged
