@@ -5,6 +5,7 @@ import Control.App.Http.Test
 import Data.IORef
 import Language.JSON
 import ContractTests
+import Examples.Basic
 import Examples.Conduit.Tests
 
 failing "Can't find an implementation for IsJust"
@@ -66,6 +67,8 @@ main = do
                   [ "1.2.3:80", "1.2.3.4.5:80", "1.2..4:80", "1.2.256.4:80", "01.2.3.4:80"
                   , "1.2.3.4", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:65536", "1.2.3.4:80x"
                   ]
+        , do r <- perform (requestFromTarget Get "/hello/Ada%20Lovelace" [] "") basic
+             check "Basic greeting" "Hello, Ada Lovelace!" r.body
         , check "separate path and empty body" (Just ("/posts", "")) (map (\r => (r.path, r.body)) req)
         , check "group and decode query values"
             (Just

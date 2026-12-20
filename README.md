@@ -17,6 +17,8 @@ Without Nix, use Idris 2 (tested with 0.8.0), `contrib` and `network`.
 
 Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port printed by the server. Compare [Hello](Examples/Hello.idr) (plain routes) with [HelloAPI](Examples/HelloAPI.idr) (same routes, generated client). [HelloNode](Examples/HelloNode.idr) uses the optional `../idris-nodejs` checkout.
 
+[Basic](Examples/Basic.idr) is a minimal standalone greeting.
+
 ## Shared contract
 
 [HelloAPI](Examples/HelloAPI.idr) and [Conduit](Examples/Conduit/Server.idr) define one `ServerSpec`. Use `%runElab declareAPI server` before the handlers and `%runElab exportAPI "api" server` after them.
