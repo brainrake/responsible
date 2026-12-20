@@ -11,6 +11,7 @@ import Data.Http.NetworkAddress
 import Control.App
 import Control.App.Console
 import Control.App.Context
+import Control.App.Log
 import Control.App.Http.Route
 import Control.App.Http.Api
 import Control.App.Http.Wire
@@ -21,12 +22,12 @@ import Network.Socket
 handle :
     Socket ->
     SocketAddress ->
-    (Has [Context Request, State Route String, HasErr AppHasIO] e => Api (NoRoute :: e)) ->
-    (HasErr AppHasIO e => App e ())
+    (Has [Context Request, State Route String, CanIO, Log] e => Api (NoRoute :: e)) ->
+    (CanIO e => App e ())
 handle sock addr api = do
     Right request <- primIO $ receiveRequest sock
     | Left err => primIO $ putStrLn $ "Error receiving request: " ++ err
-    response <- router request api
+    response <- withLogger Prelude.putStrLn (router request api)
     let responseStr = encodeResponse $ setResponseHeader ("Connection", "close") response
     Right () <- primIO $ sendAll sock responseStr
     | Left err => primIO $ putStrLn err
@@ -35,13 +36,11 @@ handle sock addr api = do
 
 loop :
     Socket ->
-    (forall e1. Has [Context Request, State Route String, HasErr AppHasIO] e1 => Api (NoRoute :: e1)) ->
-    (HasErr AppHasIO e2 => App {l=MayThrow} e2 ())
+    (forall e1. Has [Context Request, State Route String, CanIO, Log] e1 => Api (NoRoute :: e1)) ->
+    (CanIO e2 => App {l=MayThrow} e2 ())
 loop listenSock api = do
     Right (sock, addr) <- primIO $ accept listenSock
     | Left err => primIO $ putStrLn ("Error accepting socket: " ++ show err)
-    -- -- socket error after several connections
-    -- fork $ handle sock addr api
     handle sock addr api
     primIO $ close sock
     loop listenSock api
@@ -50,8 +49,8 @@ loop listenSock api = do
 tryServe :
     Int ->
     NetworkAddress ->
-    (forall e1. Has [Context Request, State Route String, HasErr AppHasIO] e1 => Api (NoRoute :: e1)) ->
-    (HasErr AppHasIO e2 => App {l=MayThrow} e2 ())
+    (forall e1. Has [Context Request, State Route String, CanIO, Log] e1 => Api (NoRoute :: e1)) ->
+    (CanIO e2 => App {l=MayThrow} e2 ())
 tryServe tries (addr, port) api =
     if not (tries >= 0) then
         putStrLn $ "Error creating socket."
@@ -79,7 +78,7 @@ tryServe tries (addr, port) api =
 export
 devServer :
     NetworkAddress  ->
-    (forall e1. Has [Context Request, State Route String, HasErr AppHasIO] e1 => Api (NoRoute :: e1)) ->
-    (HasErr AppHasIO e2 => App {l=MayThrow} e2 ())
+    (forall e1. Has [Context Request, State Route String, CanIO, Log] e1 => Api (NoRoute :: e1)) ->
+    (CanIO e2 => App {l=MayThrow} e2 ())
 devServer addr api =
     tryServe 10 addr api

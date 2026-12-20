@@ -2,23 +2,32 @@ module Control.App.Log
 
 import Control.App
 
-
-||| Write log messages from an application action.
+||| IO permission that carries through additional error layers.
 public export
-interface Log e where
-    ||| Log a string as supplied.
-    logStr : String -> App {l} e ()
+0 CanIO : List Error -> Type
+CanIO = HasErr AppHasIO
 
-    ||| Log a value using its `Show` instance.
-    log : Show a => a -> App {l} e () 
-    log x = logStr (show x)
-
-
+||| Permission to write to a scoped logger without granting arbitrary IO.
 export
-PrimIO e => Log e where
-    logStr str = primIO $ putStrLn str
+data Log : List Error -> Type where [noHints]
+    MkLog : CanIO e => (String -> IO ()) -> Log e
 
+||| Keep the current logger when adding an error layer.
+%hint export
+mapLog : Log e -> Log (err :: e)
+mapLog (MkLog write) = MkLog write
 
--- export
--- Log e => Log (e' :: e) where
---     logStr = logStr
+||| Use a message sink for the duration of an action.
+export
+withLogger : CanIO e => (String -> IO ()) -> (Log e => App {l} e a) -> App {l} e a
+withLogger write app = app @{MkLog write}
+
+||| Log a string as supplied.
+export
+logStr : Log e => String -> App {l} e ()
+logStr @{MkLog write} msg = primIO (write msg)
+
+||| Log a value using its `Show` instance.
+export
+log : (Log e, Show a) => a -> App {l} e ()
+log x = logStr (show x)

@@ -2,6 +2,7 @@ module Tests
 
 import Http
 import Control.App.Http.Test
+import Data.IORef
 import Language.JSON
 import ContractTests
 import Examples.ConduitTests
@@ -10,7 +11,20 @@ failing "Can't find an implementation for Context"
     fabricate : Nat -> Nat
     fabricate n = context Nat
 
-api : Has [Context Request, State Route String, Exception NoRoute] e => Api e
+failing "Can't find an implementation for PrimIO"
+    bypassLogger : Log e => App e ()
+    bypassLogger = primIO (putStrLn "unscoped")
+
+logged : Log e => Api e
+logged = Control.App.handle (the (Api (Response :: e)) action) pure pure
+  where
+    action : Log es => Api es
+    action = do
+        logStr "status"
+        log 200
+        pure (ok "ok")
+
+api : Routing e => Api e
 api = with Control.App.Http.Route.get do
     concat [ get (pure $ ok "root")
            , route "numbers" $ post $ jsonBody (List Nat) $ \ns => pure (ok (toJSON ns))
@@ -106,6 +120,10 @@ main = do
         , do r <- perform (requestFromTarget Get "/context" [] "") $ newContext "reader" $
                     pure (ok (context String ++ (context Request).path))
              check "direct context access by type" "reader/context" r.body
+        , do messages <- newIORef []
+             r <- perform (requestFromTarget Get "/" [] "") $
+                    withLogger (\msg => modifyIORef messages (++ [msg])) logged
+             check "scoped logger survives an error layer" (200, ["status", "200"]) (r.code, !(readIORef messages))
         ]
     contractTests
     conduitTests

@@ -2,6 +2,7 @@ module Control.App.Http.Test
 
 import Control.App
 import Control.App.Context
+import Control.App.Log
 import Control.App.Http.Api
 import Control.App.Http.Route
 import Data.Http.Request
@@ -11,9 +12,9 @@ import System
 ||| Run a request through the router and middleware without a socket.
 export
 perform : Request ->
-          (Has [Context Request, State Route String] Init => Api (NoRoute :: Init)) ->
+          (Has [Context Request, State Route String, Log] Init => Api (NoRoute :: Init)) ->
           IO Response
-perform req api = Control.App.run (router req api)
+perform req api = Control.App.run (withLogger putStrLn (router req api))
 
 ||| Compare expected and actual values and print the test result.
 export
