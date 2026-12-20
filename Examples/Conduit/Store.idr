@@ -7,43 +7,43 @@ import Data.List
 import System.Clock
 
 public export
-record User where
-    constructor MkUser
+record UserRow where
+    constructor MkUserRow
     uid : Nat
-    info : UserInfo
+    user : User
     follows : List Nat
     accepts : String -> Bool
 
 public export
-record Comment where
-    constructor MkComment
+record CommentRow where
+    constructor MkCommentRow
     cid, author : Nat
     body, createdAt, updatedAt : String
 
 public export
-record Article where
-    constructor MkArticle
+record ArticleRow where
+    constructor MkArticleRow
     aid, author : Nat
     slug : String
     content : Draft
     createdAt, updatedAt : String
     favorites : List Nat
-    comments : List Comment
+    comments : List CommentRow
 
 public export
 record Database where
-    constructor DB
+    constructor MkDatabase
     nextId : Nat
-    users : List User
-    articles : List Article
+    users : List UserRow
+    articles : List ArticleRow
 
 export
-data Store = Memory (IORef Database)
+data Store = MkStore (IORef Database)
 
 ||| Create an empty, independent Conduit store.
 export
 newStore : IO Store
-newStore = Memory <$> newIORef (DB 1 [] [])
+newStore = MkStore <$> newIORef (MkDatabase 1 [] [])
 
 public export
 0 ConduitEffects : List Error -> Type
@@ -51,14 +51,14 @@ ConduitEffects = Has [Context Store, CanIO]
 
 export
 readDB : ConduitEffects e => App e Database
-readDB = let Memory ref = context Store in primIO (readIORef ref)
+readDB = let MkStore ref = context Store in primIO (readIORef ref)
 
 export
 modifyDB : ConduitEffects e => (Database -> Database) -> App e ()
-modifyDB update = let Memory ref = context Store in primIO (modifyIORef ref update)
+modifyDB update = let MkStore ref = context Store in primIO (modifyIORef ref update)
 
-viewer : Context (Maybe User) e => Maybe User
-viewer = context (Maybe User)
+viewer : Context (Maybe UserRow) e => Maybe UserRow
+viewer = context (Maybe UserRow)
 
 -- UTC from Unix time, using the March-based Gregorian civil_from_days algorithm.
 timestamp : Clock UTC -> String
@@ -86,102 +86,102 @@ now = timestamp <$> primIO (clockTime UTC)
 
 -- Demo only: predictable local tokens and an in-memory equality check, not secure auth.
 export
-authenticate : Has [ConduitEffects, Context Request] e => App e (Maybe User)
+authenticate : Has [ConduitEffects, Context Request] e => App e (Maybe UserRow)
 authenticate = case lookupHeader "Authorization" (context Request).headers of
     Nothing => pure Nothing
     Just credential => do
         db <- readDB
-        pure (find (\u => credential == "Token " ++ u.info.token) db.users)
+        pure (find (\u => credential == "Token " ++ u.user.token) db.users)
 
 export
-insertUser : ConduitEffects e => User -> App e ()
+insertUser : ConduitEffects e => UserRow -> App e ()
 insertUser u = modifyDB
     { nextId $= S
     , users $= (u ::)
     }
 
 export
-replaceUser : ConduitEffects e => User -> App e ()
+replaceUser : ConduitEffects e => UserRow -> App e ()
 replaceUser u = modifyDB { users $= map (\old => if old.uid == u.uid then u else old) }
 
 export
-insertArticle : ConduitEffects e => Article -> App e ()
+insertArticle : ConduitEffects e => ArticleRow -> App e ()
 insertArticle a = modifyDB
     { nextId $= S
     , articles $= (a ::)
     }
 
-replaceArticle : Article -> Database -> Database
+replaceArticle : ArticleRow -> Database -> Database
 replaceArticle updated = { articles $= map (\a => if a.aid == updated.aid then updated else a) }
 
 export
-saveArticle : ConduitEffects e => Article -> App e ()
+saveArticle : ConduitEffects e => ArticleRow -> App e ()
 saveArticle = modifyDB . replaceArticle
 
 export
-removeArticle : ConduitEffects e => Article -> App e ()
-removeArticle a = modifyDB { articles $= filter ((/= a.aid) . Article.aid) }
+removeArticle : ConduitEffects e => ArticleRow -> App e ()
+removeArticle a = modifyDB { articles $= filter ((/= a.aid) . ArticleRow.aid) }
 
 export
-insertComment : ConduitEffects e => Article -> Comment -> App e ()
+insertComment : ConduitEffects e => ArticleRow -> CommentRow -> App e ()
 insertComment a c = modifyDB ({ nextId $= S } . replaceArticle ({ comments $= (c ::) } a))
 
 export
-byName : Database -> String -> Maybe User
-byName db name = find (\u => u.info.username == name) db.users
+byName : Database -> String -> Maybe UserRow
+byName db name = find (\u => u.user.username == name) db.users
 
 export
 require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
 
 export
-findUser : Has [ConduitEffects, Exception Response] e => String -> App e User
+findUser : Has [ConduitEffects, Exception Response] e => String -> App e UserRow
 findUser name = do
     db <- readDB
     require (byName db name)
 
 export
-findArticle : Has [ConduitEffects, Exception Response] e => String -> App e Article
+findArticle : Has [ConduitEffects, Exception Response] e => String -> App e ArticleRow
 findArticle slug = do
     db <- readDB
-    require (find ((== slug) . Article.slug) db.articles)
+    require (find ((== slug) . ArticleRow.slug) db.articles)
 
 export
-findComment : Exception Response e => Article -> Nat -> App e Comment
+findComment : Exception Response e => ArticleRow -> Nat -> App e CommentRow
 findComment a id = require (find ((== id) . cid) a.comments)
 
 export
-userProfile : Context (Maybe User) e => User -> Profile
-userProfile u = MkProfile u.info.username u.info.bio u.info.image (maybe False (elem u.uid . follows) viewer)
+toProfile : Context (Maybe UserRow) e => UserRow -> Profile
+toProfile u = MkProfile u.user.username u.user.bio u.user.image (maybe False (elem u.uid . follows) viewer)
 
 public export
 0 Rendering : List Error -> Type
-Rendering = Has [ConduitEffects, Context (Maybe User), Exception Response]
+Rendering = Has [ConduitEffects, Context (Maybe UserRow), Exception Response]
 
 authorProfile : Rendering e => Nat -> App e Profile
 authorProfile uid = do
     db <- readDB
-    case find ((== uid) . User.uid) db.users of
+    case find ((== uid) . UserRow.uid) db.users of
         Nothing => throw serverError
-        Just u => pure (userProfile u)
+        Just u => pure (toProfile u)
 
 export
-commentInfo : Rendering e => Comment -> App e CommentInfo
-commentInfo c = do
+toComment : Rendering e => CommentRow -> App e Comment
+toComment c = do
     author <- authorProfile c.author
-    pure (MkCommentInfo c.cid c.body c.createdAt c.updatedAt author)
+    pure (MkComment c.cid c.body c.createdAt c.updatedAt author)
 
 export
-articleInfo : Rendering e => Article -> App e ArticleInfo
-articleInfo a = do
+toArticle : Rendering e => ArticleRow -> App e Article
+toArticle a = do
     author <- authorProfile a.author
     let favorited = maybe False (\u => elem u.uid a.favorites) viewer
-    let Publish title desc body tags = a.content
-    pure (MkArticleInfo a.slug title desc body tags a.createdAt a.updatedAt
-                        favorited (length a.favorites) author)
+    let MkDraft title desc body tags = a.content
+    pure (MkArticle a.slug title desc body tags a.createdAt a.updatedAt
+                    favorited (length a.favorites) author)
 
 export
-page : Rendering e => Nat -> Nat -> List Article -> App e ArticlePage
+page : Rendering e => Nat -> Nat -> List ArticleRow -> App e ArticlePage
 page limit offset matches = do
-    articles <- traverse articleInfo (take limit (drop offset matches))
+    articles <- traverse toArticle (take limit (drop offset matches))
     pure (MkArticlePage articles (length matches))

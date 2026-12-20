@@ -42,7 +42,7 @@ spec = "notes" </>
     [ "search" </> query Search </> GET "searchNotes" (text 200)
     , "viewer" </> GET "viewer" (json (Maybe String) 200)
     , nat "id" </> GET "lookupNote" (optional (json String 200))
-    , authenticated [jsonBody String </> POST "writeNote" (json String 201)]
+    , authenticated [POST "writeNote" String (json String 201)]
     ]
 
 %runElab deriveClient "Notes" `{spec}

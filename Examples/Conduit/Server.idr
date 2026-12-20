@@ -11,8 +11,8 @@ import Data.String
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
-me : Context User e => User
-me = context User
+me : Context UserRow e => UserRow
+me = context UserRow
 
 problem : Int -> String -> String -> Response
 problem code key msg = { code := code } (ok (wrap "errors" (wrap key [msg])))
@@ -23,26 +23,26 @@ invalid = problem 422 "body"
 isBlank : String -> Bool
 isBlank s = trim s == ""
 
-saveUser : Has [ConduitEffects, Exception Response] e => User -> Bool -> App e UserInfo
+saveUser : Has [ConduitEffects, Exception Response] e => UserRow -> Bool -> App e User
 saveUser u fresh = do
     db <- readDB
     let others = filter ((/= u.uid) . uid) db.users
-    when (isBlank u.info.username || isBlank u.info.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
-    when (any (\other => other.info.username == u.info.username) others) $ throw (problem 422 "username" "has already been taken")
-    when (any (\other => other.info.email == u.info.email) others) $ throw (problem 422 "email" "has already been taken")
+    when (isBlank u.user.username || isBlank u.user.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
+    when (any (\other => other.user.username == u.user.username) others) $ throw (problem 422 "username" "has already been taken")
+    when (any (\other => other.user.email == u.user.email) others) $ throw (problem 422 "email" "has already been taken")
     if fresh then insertUser u else replaceUser u
-    pure u.info
+    pure u.user
 
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
-setFollowing : Has [ConduitEffects, Context User, Exception Response] e => Bool -> String -> App e Profile
+setFollowing : Has [ConduitEffects, Context UserRow, Exception Response] e => Bool -> String -> App e Profile
 setFollowing add name = do
     target <- findUser name
     when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
     let updated = { follows $= membership add target.uid } me
     replaceUser updated
-    newContext (Just updated) $ pure (userProfile target)
+    newContext (Just updated) $ pure (toProfile target)
 
 validateDraft : Exception Response e => Draft -> App e Draft
 validateDraft draft = do
@@ -58,47 +58,47 @@ slugify aid title =
     clean : Char -> Char
     clean c = if isAlphaNum c && ord c < 128 then c else ' '
 
-checkOwner : (Context User e, Exception Response e) => Nat -> App e ()
+checkOwner : (Context UserRow e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-setFavorite : Has [Rendering, Context User] e => Bool -> String -> App e ArticleInfo
+setFavorite : Has [Rendering, Context UserRow] e => Bool -> String -> App e Article
 setFavorite add slug = do
     a <- findArticle slug
     let updated = { favorites $= membership add me.uid } a
     saveArticle updated
-    articleInfo updated
+    toArticle updated
 
 server : ServerSpec
-server = Server `{endpoints} `{User} `{ConduitEffects}
+server = Server `{endpoints} `{UserRow} `{ConduitEffects}
 
 %runElab declareAPI server
 
 hello = pure ("Hello, Http! " ++ (context Request).path)
 
-register (Register name email password) = do
+register (MkRegistration name email password) = do
     id <- nextId <$> readDB
-    let info = MkUserInfo (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
-    saveUser (MkUser id info [] (== password)) True
+    let user = MkUser (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
+    saveUser (MkUserRow id user [] (== password)) True
 
-login (SignIn email password) = do
+login (MkLogin email password) = do
     db <- readDB
-    case find (\u => u.info.email == toLower (trim email) && u.accepts password) db.users of
+    case find (\u => u.user.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
-        Just u => pure u.info
+        Just u => pure u.user
 
-currentUser = pure me.info
+currentUser = pure me.user
 
-editUser (EditUser name email password bio image) =
+editUser (MkUserEdit name email password bio image) =
     saveUser
-        ({ info->username := trim (fromMaybe me.info.username name)
-         , info->email := toLower (trim (fromMaybe me.info.email email))
+        ({ user->username := trim (fromMaybe me.user.username name)
+         , user->email := toLower (trim (fromMaybe me.user.email email))
          , accepts := maybe me.accepts (\p => (== p)) password
-         , info->bio := fromMaybe me.info.bio bio
-         , info->image := fromMaybe me.info.image image
+         , user->bio := fromMaybe me.user.bio bio
+         , user->image := fromMaybe me.user.image image
          } me)
         False
 
-profile name = userProfile <$> findUser name
+profile name = toProfile <$> findUser name
 
 follow = setFollowing True
 unfollow = setFollowing False
@@ -107,7 +107,7 @@ tags = do
     db <- readDB
     pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
-listArticles (FilterBy tag author fan limit offset) = do
+listArticles (MkFilters tag author fan limit offset) = do
     db <- readDB
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
                          maybe True (\name => map uid (byName db name) == Just a.author) author &&
@@ -123,13 +123,13 @@ publish draft = do
     content <- validateDraft draft
     time <- now
     id <- nextId <$> readDB
-    let a = MkArticle id me.uid (slugify id content.title) content time time [] []
+    let a = MkArticleRow id me.uid (slugify id content.title) content time time [] []
     insertArticle a
-    articleInfo a
+    toArticle a
 
-article slug = findArticle slug >>= articleInfo
+article slug = findArticle slug >>= toArticle
 
-editArticle (slug, EditArticle title desc body tags) = do
+editArticle (slug, MkArticleEdit title desc body tags) = do
     a <- findArticle slug
     checkOwner a.author
     content <- validateDraft
@@ -145,7 +145,7 @@ editArticle (slug, EditArticle title desc body tags) = do
             , updatedAt := time
             } a
     saveArticle updated
-    articleInfo updated
+    toArticle updated
 
 deleteArticle slug = do
     a <- findArticle slug
@@ -157,23 +157,23 @@ unfavorite = setFavorite False
 
 comments slug = do
     a <- findArticle slug
-    traverse commentInfo a.comments
+    traverse toComment a.comments
 
 comment (slug, id) = do
     a <- findArticle slug
     c <- findComment a id
-    commentInfo c
+    toComment c
 
-addComment (slug, Say body) = do
+addComment (slug, MkMessage body) = do
     a <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     id <- nextId <$> readDB
-    let c = MkComment id me.uid body time time
+    let c = MkCommentRow id me.uid body time time
     insertComment a c
-    commentInfo c
+    toComment c
 
-editComment (slug, (id, Say body)) = do
+editComment (slug, (id, MkMessage body)) = do
     a <- findArticle slug
     c <- findComment a id
     checkOwner c.author
@@ -184,7 +184,7 @@ editComment (slug, (id, Say body)) = do
             , updatedAt := time
             } c
     saveArticle ({ comments $= map (\x => if x.cid == id then updated else x) } a)
-    commentInfo updated
+    toComment updated
 
 deleteComment (slug, id) = do
     a <- findArticle slug

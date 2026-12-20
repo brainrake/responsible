@@ -30,18 +30,29 @@ lookup : API -> String -> Maybe Endpoint
 lookup [] _ = Nothing
 lookup (op :: rest) key = if op.name == key then Just op else lookup rest key
 
-||| Define a named operation for an HTTP method.
+||| Use `()` for no body or a JSON type for a required body.
 public export
-endpoint : {b : Type} -> Method -> String -> Output b -> API
-endpoint {b} verb name output = [EndpointDef name verb Skip b blank output False]
+data RequestBody : Type -> Type where
+    NoBody : RequestBody ()
+    AsJSON : (HasSchema a, FromJSON a, ToJSON a) => RequestBody a
+
+||| Define an operation with a request type and response.
+public export
+endpoint : {b : Type} -> Method -> String -> (a : Type) -> RequestBody a => Output b -> API
+endpoint {b} verb name () @{NoBody} output = [EndpointDef name verb Skip b blank output False]
+endpoint {b} verb name a @{AsJSON} output = [EndpointDef name verb (Arg a) b (jsonBody a) output False]
 
 ||| End a route with its operation name and response.
 public export
-GET, POST, PUT, DELETE : {b : Type} -> String -> Output b -> API
-GET = endpoint Get
+GET, DELETE : {b : Type} -> String -> Output b -> API
+GET name = endpoint Get name ()
+DELETE name = endpoint Delete name ()
+
+||| Supply a JSON request type or `()` before the response.
+public export
+POST, PUT : {b : Type} -> String -> (a : Type) -> RequestBody a => Output b -> API
 POST = endpoint Post
 PUT = endpoint Put
-DELETE = endpoint Delete
 
 ||| Accept either a single API or a group of APIs after a prefix.
 public export

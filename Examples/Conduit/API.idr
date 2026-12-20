@@ -7,41 +7,41 @@ import Responsible.API.Literals
 
 public export
 record Registration where
-    constructor Register
+    constructor MkRegistration
     username, email, password : String
 
 public export
 record Login where
-    constructor SignIn
+    constructor MkLogin
     email, password : String
 
 public export
 record UserEdit where
-    constructor EditUser
+    constructor MkUserEdit
     username, email, password : Maybe String
     bio, image : Maybe (Maybe String)
 
 public export
 record Draft where
-    constructor Publish
+    constructor MkDraft
     title, description, body : String
     tagList : List String
 
 public export
 record ArticleEdit where
-    constructor EditArticle
+    constructor MkArticleEdit
     title, description, body : Maybe String
     tagList : Maybe (List String)
 
 public export
 record Message where
-    constructor Say
+    constructor MkMessage
     body : String
 
 -- Only these public views cross the wire; the store and login predicates stay private.
 public export
-record UserInfo where
-    constructor MkUserInfo
+record User where
+    constructor MkUser
     username, email : String
     bio, image : Maybe String
     token : String
@@ -54,15 +54,15 @@ record Profile where
     following : Bool
 
 public export
-record CommentInfo where
-    constructor MkCommentInfo
+record Comment where
+    constructor MkComment
     id : Nat
     body, createdAt, updatedAt : String
     author : Profile
 
 public export
-record ArticleInfo where
-    constructor MkArticleInfo
+record Article where
+    constructor MkArticle
     slug, title, description, body : String
     tagList : List String
     createdAt, updatedAt : String
@@ -73,18 +73,18 @@ record ArticleInfo where
 public export
 record ArticlePage where
     constructor MkArticlePage
-    articles : List ArticleInfo
+    articles : List Article
     articlesCount : Nat
 
 public export
 record Filters where
-    constructor FilterBy
+    constructor MkFilters
     tag, author, favorited : Maybe String
     limit, offset : Nat
 
 public export
 record Pagination where
-    constructor PageBy
+    constructor MkPagination
     limit, offset : Nat
 
 %runElab do
@@ -97,54 +97,54 @@ record Pagination where
     deriveJSONWith [Wrapped "article", DefaultFor "tagList" `([])] `{Draft}
     deriveJSONWith [Wrapped "article", OmitNothing] `{ArticleEdit}
     deriveJSONWith [Wrapped "comment"] `{Message}
-    for_ [`{UserInfo}, `{Profile}, `{CommentInfo}, `{ArticleInfo}, `{ArticlePage}] deriveJSON
+    for_ [`{API.User}, `{Profile}, `{Comment}, `{Article}, `{ArticlePage}] deriveJSON
 
 public export
 pagination : Input (Arg (Nat, Nat))
-pagination = imap (\p => (p.limit, p.offset)) (uncurry PageBy) queryFields
+pagination = imap (\p => (p.limit, p.offset)) (uncurry MkPagination) queryFields
 
 public export
 endpoints : API
 endpoints =
-    let user = wrapped UserInfo "user"
+    let user = wrapped User "user"
         profile = wrapped Profile "profile" 200
-        article = wrapped ArticleInfo "article"
-        comment = wrapped CommentInfo "comment"
+        article = wrapped Article "article"
+        comment = wrapped Comment "comment"
         page = json ArticlePage 200 in
     "api" </>
     [ "hello" </> GET "hello" (text 200)
     , "users" </>
-        [ jsonBody Registration </> POST "register" (user 201)
-        , "login" </> jsonBody Login </> POST "login" (user 200) ]
+        [ POST "register" Registration (user 201)
+        , "login" </> POST "login" Login (user 200) ]
     , "user" </> authenticated
         [ GET "currentUser" (user 200)
-        , jsonBody UserEdit </> PUT "editUser" (user 200) ]
+        , PUT "editUser" UserEdit (user 200) ]
     , "profiles" </> str "username" </>
         [ GET "profile" profile
         , "follow" </> authenticated
-            [ POST "follow" profile
+            [ POST "follow" () profile
             , DELETE "unfollow" profile ] ]
     , "tags" </> GET "tags" (wrapped (List String) "tags" 200)
     , "articles" </>
         [ query Filters </> GET "listArticles" page
         , authenticated
-            [ jsonBody Draft </> POST "publish" (article 201)
+            [ POST "publish" Draft (article 201)
             , "feed" </> pagination </> GET "feed" page ]
         , str "slug" </>
             [ GET "article" (article 200)
             , authenticated
-                [ jsonBody ArticleEdit </> PUT "editArticle" (article 200)
+                [ PUT "editArticle" ArticleEdit (article 200)
                 , DELETE "deleteArticle" (empty 204)
                 , "favorite" </>
-                    [ POST "favorite" (article 200)
+                    [ POST "favorite" () (article 200)
                     , DELETE "unfavorite" (article 200) ] ]
             , "comments" </>
-                [ GET "comments" (wrapped (List CommentInfo) "comments" 200)
-                , authenticated [jsonBody Message </> POST "addComment" (comment 201)]
+                [ GET "comments" (wrapped (List Comment) "comments" 200)
+                , authenticated [POST "addComment" Message (comment 201)]
                 , nat "id" </>
                     [ GET "comment" (comment 200)
                     , authenticated
-                        [ jsonBody Message </> PUT "editComment" (comment 200)
+                        [ PUT "editComment" Message (comment 200)
                         , DELETE "deleteComment" (empty 204) ] ] ] ] ] ]
 
 %runElab deriveClient "Conduit" `{endpoints}

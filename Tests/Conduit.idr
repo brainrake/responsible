@@ -50,20 +50,20 @@ checkArticleWire client slug = do
           (r.code, !(value article ["slug"]), !(value profile ["username"]),
            !(value profile ["following"]), sort (map fst fields))
 
-feedSummary : ArticleInfo -> (String, String, Bool)
+feedSummary : Article -> (String, String, Bool)
 feedSummary a = (a.slug, a.author.username, a.author.following)
 
 exercise : Client -> IO ()
 exercise client = do
     let guest = connectConduit client
-    let aliceData = Register "alice" "a@example.test" "demo"
+    let aliceData = MkRegistration "alice" "a@example.test" "demo"
     alice <- success (guest.register aliceData)
     let author = asUser alice.token client
-    bob <- success (guest.register (Register "bob" "b@example.test" "demo"))
+    bob <- success (guest.register (MkRegistration "bob" "b@example.test" "demo"))
     let reader = asUser bob.token client
-    article <- success (author.publish (Publish "Hello Idris" "Intro" "First" ["idris", "idris"]))
+    article <- success (author.publish (MkDraft "Hello Idris" "Intro" "First" ["idris", "idris"]))
     let slug = article.slug
-    comment <- success (reader.addComment (slug, Say "Nice"))
+    comment <- success (reader.addComment (slug, MkMessage "Nice"))
     let cid = comment.id
     let spec = openAPI "Conduit" "1.0" endpoints
     articleProps <- responseProperties spec "/api/articles/{slug}"
@@ -75,8 +75,8 @@ exercise client = do
         , check "literal path takes no argument" "/api/articles/feed?limit=10&offset=0"
                 (url (named endpoints "feed") (10, 0))
         , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
-                (url (named endpoints "listArticles") (FilterBy (Just "a+b") Nothing Nothing 5 2))
-        , do let Right (FilterBy tag author fan limit offset, []) =
+                (url (named endpoints "listArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
+        , do let Right (MkFilters tag author fan limit offset, []) =
                     (query Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
                     | _ => die "Failed to decode article filters"
              check "derived pagination defaults" (Nothing, Just "alice", Nothing, 20, 0) (tag, author, fan, limit, offset)
@@ -100,6 +100,9 @@ exercise client = do
                    (the String "tag", False, the String "limit", False, the Nat 20, the Nat 0)
                    (!(value tag ["name"]), !(value tag ["required"]), !(value limit ["name"]), !(value limit ["required"]),
                     !(value limit ["schema", "default"]), !(value offset ["schema", "default"]))
+        , do JObject follow <- the (IO JSON) (value spec ["paths", "/api/profiles/{username}/follow", "post"])
+                 | _ => die "Expected a follow operation"
+             check "bodyless POST omits OpenAPI requestBody" False (elem "requestBody" (map fst follow))
         , check "OpenAPI comment operation" (the String "editComment")
                 !(value spec ["paths", "/api/articles/{slug}/comments/{id}", "put", "operationId"])
         , check "OpenAPI article author username" (the String "string")
@@ -117,22 +120,22 @@ exercise client = do
                  | Right _ => die "Invalid tag was accepted"
              check "derived errors retain the nested field and index" "article: tagList: 0: Expected string" (show err)
         , check "patch omission and explicit null on the wire" #"{"user":{"bio":null}}"#
-                (show (toJSON (EditUser Nothing Nothing Nothing (Just Nothing) Nothing)))
+                (show (toJSON (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing)))
         , check "named comment URL" "/api/articles/hello%20world/comments/42"
                 (url (named endpoints "comment") ("hello world", 42))
         , checkError "duplicate registration" 422 (guest.register aliceData)
-        , do r <- success (guest.login (SignIn "a@example.test" "demo"))
+        , do r <- success (guest.login (MkLogin "a@example.test" "demo"))
              check "login" ("alice", "a@example.test", alice.token) (r.username, r.email, r.token)
         , checkError "current user requires sign-in" 401 guest.currentUser
         , checkError "reject another user's email" 422
-                (author.editUser (EditUser Nothing (Just "B@example.test") Nothing Nothing Nothing))
+                (author.editUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
         , checkError "feed requires sign-in" 401 (guest.feed (20, 0))
-        , do _ <- success (author.editUser (EditUser Nothing Nothing Nothing (Just (Just "hi")) Nothing))
-             r <- success (author.editUser (EditUser Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
+        , do _ <- success (author.editUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
+             r <- success (author.editUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
              check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
         , do r <- success author.currentUser
              check "stored account retains email and token" (alice.email, alice.token) (r.email, r.token)
-        , do r <- success (author.editUser (EditUser Nothing Nothing Nothing (Just Nothing) Nothing))
+        , do r <- success (author.editUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
              check "explicit null clears bio" Nothing r.bio
         , do r <- success (reader.feed (20, 0))
              check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
@@ -146,18 +149,18 @@ exercise client = do
         , do _ <- success (reader.favorite slug)
              r <- success (reader.favorite slug)
              check "favorites are idempotent" (True, 1) (r.favorited, r.favoritesCount)
-        , do r <- success (guest.listArticles (FilterBy (Just "idris") (Just "alice") (Just "bob") 0 0))
+        , do r <- success (guest.listArticles (MkFilters (Just "idris") (Just "alice") (Just "bob") 0 0))
              check "filtered count precedes pagination" (1, 0) (r.articlesCount, length r.articles)
         , do tags <- success guest.tags
              check "published tags" ["idris"] tags
         , checkError "only author can update article" 403
-                     (reader.editArticle (slug, EditArticle Nothing Nothing (Just "changed") Nothing))
-        , checkError "reject blank tag on publish" 422 (author.publish (Publish "New" "Intro" "Body" [" "]))
+                     (reader.editArticle (slug, MkArticleEdit Nothing Nothing (Just "changed") Nothing))
+        , checkError "reject blank tag on publish" 422 (author.publish (MkDraft "New" "Intro" "Body" [" "]))
         , checkError "reject blank tag on edit" 422
-                (author.editArticle (slug, EditArticle Nothing Nothing Nothing (Just [" "])))
+                (author.editArticle (slug, MkArticleEdit Nothing Nothing Nothing (Just [" "])))
         , do original <- success (guest.article slug)
              check "rejected draft leaves article unchanged" ["idris"] original.tagList
-        , do _ <- success (author.editArticle (slug, EditArticle Nothing Nothing (Just "édité") (Just ["api", "api"])))
+        , do _ <- success (author.editArticle (slug, MkArticleEdit Nothing Nothing (Just "édité") (Just ["api", "api"])))
              r <- success (guest.article slug)
              check "edit preserves omitted fields and deduplicates tags"
                    ("Hello Idris", "Intro", "édité", ["api"]) (r.title, r.description, r.body, r.tagList)
@@ -166,7 +169,7 @@ exercise client = do
              check "edited article resolves favorites for each viewer" (False, True, 1)
                    (publicView.favorited, readerView.favorited, readerView.favoritesCount)
         , checkError "comment belongs to its own author" 403 (author.deleteComment (slug, cid))
-        , do r <- success (reader.editComment (slug, (cid, Say "updated")))
+        , do r <- success (reader.editComment (slug, (cid, MkMessage "updated")))
              check "edit typed comment ID" (cid, "updated") (r.id, r.body)
         , do success (reader.deleteComment (slug, cid))
              checkError "delete comment" 404 (guest.comment (slug, cid))

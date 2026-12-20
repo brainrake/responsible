@@ -9,7 +9,7 @@ public export
 endpoints : API
 endpoints = "hello" </>
     [ GET "hello" (text 200)
-    , "post-here" </> POST "postHere" (text 200)
+    , "post-here" </> POST "postHere" () (text 200)
     , str "name" </> GET "greet" (text 200)
     ]
 
