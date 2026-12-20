@@ -5,7 +5,6 @@ main = Examples.Hello
 modules =
     Control.App.Context,
     Control.App.Http.Api,
-    Control.App.Http.Auth,
     Control.App.Http.Client,
     Control.App.Http.Contract,
     Control.App.Http.Derive,
@@ -28,11 +27,10 @@ modules =
     Data.Http.Cors,
     Data.Http.Encode,
     Data.Http.Header,
-    Data.Http.Jwt,
     Data.Http.Method,
     Data.Http.NetworkAddress,
     Data.Http.Request,
     Data.Http.Response,
     Http
 
-depends = base,contrib,network --,idris-nodejs
+depends = base,contrib,network

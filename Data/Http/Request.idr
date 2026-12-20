@@ -5,7 +5,6 @@ import Data.List1
 import Data.String.Parser
 import Data.Http.Method
 import Data.Http.Header
-import Data.Http.Jwt
 
 
 ||| Decoded query keys with all their values in request order.
