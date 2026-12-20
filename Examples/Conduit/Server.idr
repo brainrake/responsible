@@ -121,7 +121,7 @@ getArticles (MkFilters tag author fan limit offset) = do
                          db.articles
     page limit offset matches
 
-getFeed limit offset = do
+getFeed (MkPagination limit offset) = do
     db <- readDB
     page limit offset (filter (\a => elem a.author me.follows) db.articles)
 

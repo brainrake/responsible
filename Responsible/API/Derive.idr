@@ -24,15 +24,17 @@ operations source = do
     ops <- the (Elab API) (check ref)
     when (null ops) $ fail "Cannot derive an empty API"
     let entries = map (\op => (operationName op, op)) ops
+    Nothing <- pure (duplicate (map routeKey ops))
+        | Just key => do
+            let matches = filter ((== key) . routeKey) ops
+            fail ("Duplicate route: " ++ joinBy ", " (map routeLabel matches))
+    Nothing <- pure (duplicate (map fst entries))
+        | Just key => do
+            let clashes = [routeLabel op | (name, op) <- entries, name == key]
+            fail ("Duplicate operation: " ++ key ++ "\n  " ++ joinBy "\n  " clashes ++
+                  "\nUse {name = \"myOperation\"} after the verb to give each route a distinct name.")
     for (zip [0 .. length ops `minus` 1] entries) $ \(i, key, op) => do
         unless (validName key) $ fail ("Invalid operation name for " ++ routeLabel op ++ ": " ++ key)
-        let duplicates = filter (sameRoute op) ops
-        when (length duplicates > 1) $
-            fail ("Duplicate route: " ++ joinBy ", " (map routeLabel duplicates))
-        let clashes = [other | (name, other) <- entries, name == key]
-        when (length clashes > 1) $
-            fail ("Duplicate operation: " ++ key ++ "\n  " ++ joinBy "\n  " (map routeLabel clashes) ++
-                  "\nUse {name = \"myOperation\"} after the verb to give each route a distinct name.")
         when (length (filter isBody op.input.parts) > 1) $ fail ("Multiple bodies for " ++ key)
         let codes = map status op.output.responses
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
@@ -50,22 +52,38 @@ operations source = do
     path (Literal s) = Just (Just s)
     path (PathParam _ _) = Just Nothing
     path _ = Nothing
-    sameRoute : Endpoint -> Endpoint -> Bool
-    sameRoute x y = x.verb == y.verb && mapMaybe path x.input.parts == mapMaybe path y.input.parts
+    routeKey : Endpoint -> (String, List (Maybe String))
+    routeKey op = (show op.verb, mapMaybe path op.input.parts)
 
-clientDecls : String -> Operations -> List Decl
-clientDecls label ops =
+    duplicate : Ord a => List a -> Maybe a
+    duplicate xs = adjacent (sort xs)
+      where
+        adjacent : List a -> Maybe a
+        adjacent (x :: y :: rest) = if x == y then Just x else adjacent (y :: rest)
+        adjacent _ = Nothing
+
+-- Emit concrete signatures so using a field never normalizes the route tree.
+signature : List Type -> TTImp -> Elab TTImp
+signature args result = do
+    types <- for args $ \a => quote a
+    pure (foldr (\a, rest => `(~(a) -> ~(rest))) result types)
+
+clientDecls : String -> Operations -> Elab (List Decl)
+clientDecls label ops = do
+    fields <- for ops $ \(n, spec, _) => do
+        result <- quote spec.result
+        ty <- signature spec.args `(Result ~(result))
+        pure (MkIField EmptyFC MW ExplicitArg (ident n) ty)
     let recordName = ident (label ++ "Client")
         ctor = ident ("Mk" ++ label ++ "Client")
-        fields = map (\(n, _, op) => MkIField EmptyFC MW ExplicitArg (ident n) `(Call ~(op))) ops
         fn = ident ("connect" ++ label)
         ty = `(Client -> ~(IVar EmptyFC recordName))
         client = IVar EmptyFC (ident "transportClient")
-        rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\(_, _, op) => `(call ~(client) ~(op))) ops) in
-    [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
-    , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
-    , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
-    ]
+        rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\(_, _, op) => `(call ~(client) ~(op))) ops)
+    pure [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
+         , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
+         , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
+         ]
 
 Loaders : Type
 Loaders = List (Nat, Name, TTImp)
@@ -98,21 +116,21 @@ handlerArgs : Endpoint -> Loaders -> List (Nat, Type)
 handlerArgs op found = filter (\(i, _) => not (elem i (map fst found))) (wireArgs op)
 
 handlerDecls : TTImp -> TTImp -> Operations -> Elab (List Decl)
-handlerDecls user extra ops = for ops $ \(n, spec, op) => do
+handlerDecls user extra ops = for ops $ \(n, spec, _) => do
     found <- loaders spec
     let rows = [row | (_, _, row) <- found]
     unless (nub (map show rows) == map show rows) $ fail ("Duplicate resource context for " ++ n)
-    let effects = foldr (\row, rest => `(Context ~(row) :: ~(rest))) extra rows
-    types <- for (handlerArgs spec found) $ \(_, a) => quote a
-    let args = foldr (\a, rest => `(~(a) :: ~(rest))) `([]) types
-    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(effects)) e =>
-              Handler ~(user) e ~(op) {args = ~(args)})
+    let contexts : List TTImp = `(Maybe ~(user)) :: (if spec.protected then user :: rows else rows)
+    let effects = foldr (\row, rest => `(Context ~(row) :: ~(rest))) extra contexts
+    result <- quote spec.result
+    fn <- signature (map snd (handlerArgs spec found)) `(App e ~(result))
+    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(effects)) e => ~(fn))
     pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
 
 ||| Validate an API and generate a flat client record and connector.
 export
 deriveClient : String -> Name -> Elab ()
-deriveClient label source = declare (clientDecls label !(operations source))
+deriveClient label source = operations source >>= clientDecls label >>= declare
 
 ||| Declare handlers, replacing captures with contexts where a `load<Path>By<Key>` function exists.
 export
@@ -142,7 +160,7 @@ declareAPI (Server source principal effects) = declareHandlers source principal 
 declareAPI (Public label source) = do
     ops <- publicOperations source
     -- Keep client projections out of the handlers' namespace.
-    declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
+    declare [INamespace EmptyFC (MkNS ["Clients"]) !(clientDecls label ops)]
     declare !(handlerDecls `(Void) `([]) ops)
 
 -- Keep the wire signature, resolving keys in route order inside the auth scope.

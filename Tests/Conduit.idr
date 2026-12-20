@@ -76,7 +76,7 @@ exercise client = do
     runTests
         [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
         , check "literal path takes no argument" "/api/articles/feed?limit=10&offset=0"
-                (url (named endpoints "getFeed") 10 0)
+                (url (named endpoints "getFeed") (MkPagination 10 0))
         , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
                 (url (named endpoints "getArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
         , do let Right ([MkFilters tag author fan limit offset], []) =
@@ -141,7 +141,7 @@ exercise client = do
              check "decode all keys before loading the article" 400 r.code
         , checkError "reject another user's email" 422
                 (author.putUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
-        , checkError "feed requires sign-in" 401 (guest.getFeed 20 0)
+        , checkError "feed requires sign-in" 401 (guest.getFeed (MkPagination 20 0))
         , do _ <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
              r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
              check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
@@ -149,7 +149,7 @@ exercise client = do
              check "stored account retains email and token" (alice.email, alice.token) (r.email, r.token)
         , do r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
              check "explicit null clears bio" Nothing r.bio
-        , do r <- success (reader.getFeed 20 0)
+        , do r <- success (reader.getFeed (MkPagination 20 0))
              check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
         , check "profile URL" "/api/profiles/alice" (url (named endpoints "getProfilesByUsername") "alice")
         , checkError "missing profile" 404 (guest.getProfilesByUsername "missing")
@@ -160,7 +160,7 @@ exercise client = do
         , do publicView <- success (guest.getProfilesByUsername "alice")
              readerView <- success (reader.getProfilesByUsername "alice")
              check "profile reflects the viewer" (False, True) (publicView.following, readerView.following)
-        , do r <- success (reader.getFeed 20 0)
+        , do r <- success (reader.getFeed (MkPagination 20 0))
              check "feed includes followed author" (1, [(slug, "alice", True)])
                    (r.articlesCount, map feedSummary r.articles)
         , do _ <- success (reader.postFavorite slug)

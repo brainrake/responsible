@@ -4,8 +4,12 @@ module Responsible.API
 import public Responsible.API.Input
 import public Responsible.API.Output
 import public Data.So
+import Data.List
 import Data.Maybe
 import Data.String
+import Language.Reflection
+
+%language ElabReflection
 
 ||| A named operation with typed inputs, outputs and an authentication flag.
 public export
@@ -120,16 +124,23 @@ public export
     prepend (EndpointDef n m r b input output auth) =
         EndpointDef n m (l ++ r) b (pair part input) output auth
 
-||| Require a principal for every nested operation.
+||| Require a principal for a single operation or a group of routes.
 public export
-authenticated : List API -> API
-authenticated groups = map (\op => { protected := True } op) (concat groups)
+authenticated : Routes a => List a -> API
+authenticated groups = map (\op => { protected := True } op) (routes groups)
 
-||| Select an operation with a compile-time check that its name exists.
-public export
-named : (api : API) -> (key : String) -> {auto 0 exists : So (isJust (lookup api key))} -> Endpoint
-named api key {exists} with (lookup api key)
-    named api key {exists = Oh} | Just op = op
+||| Resolve an operation name at compile time, leaving only an indexed lookup.
+%macro
+export
+named : API -> String -> Elab Endpoint
+named api key = do
+    ref <- quote api
+    pos <- position 0 api
+    check `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty})
+  where
+    position : Nat -> API -> Elab TTImp
+    position i [] = fail ("Unknown operation: " ++ key)
+    position i (op :: rest) = if operationName op == key then quote i else position (S i) rest
 
 ||| Render the path and query components of a request.
 export

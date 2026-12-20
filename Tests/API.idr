@@ -122,12 +122,16 @@ namespace Incomplete
     failing "Missing handler: getHello"
         %runElab exportAPI "incompleteAPI" (Public "Hello" `{Examples.HelloAPI.endpoints})
 
+failing "Unknown operation: missing"
+    missing : Endpoint
+    missing = named Tests.API.spec "missing"
+
 failing "Mismatch between"
     badClient : NotesClient -> Result (Maybe String)
     badClient client = client.getNotesById True
 
 duplicate : API
-duplicate = "same" </> [GET noContent, GET noContent]
+duplicate = routes ["same" </> GET noContent, "same" </> GET noContent]
 
 failing "Duplicate route: GET /same"
     %runElab deriveClient "Duplicate" `{Tests.API.duplicate}
@@ -158,7 +162,9 @@ apiTests = do
     let guest = connectNotes (local (\req => perform req (runAPI Nothing)))
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
     runTests
-        [ check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.getHello))
+        [ check "route blocks preserve order" (the (List String) ["getHello", "postHere", "getHelloByName"])
+                (map operationName Examples.HelloAPI.endpoints)
+        , check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.getHello))
         , check "Hello POST" "Hello, Http! /hello/post-here" (either show id !(greetings.postHere))
         , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.getHelloByName "Ada Lovelace"))
         , check "schema-only derivation keeps nullable fields required"

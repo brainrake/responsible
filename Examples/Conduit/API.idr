@@ -1,6 +1,7 @@
 module Examples.Conduit.API
 
 import Responsible
+import public Responsible.API.Do
 import Responsible.API.Literals
 
 %language ElabReflection
@@ -100,10 +101,6 @@ record Pagination where
     for_ [`{API.User}, `{Profile}, `{Comment}, `{Article}, `{ArticlePage}] deriveJSON
 
 public export
-pagination : Input [Nat, Nat]
-pagination = imap (\[p] => [p.limit, p.offset]) (\[l, o] => [MkPagination l o]) (query Pagination)
-
-public export
 endpoints : API
 endpoints =
     let user = wrapped User "user"
@@ -111,40 +108,40 @@ endpoints =
         article = wrapped Article "article"
         comment = wrapped Comment "comment"
         page = json ArticlePage in
-    "api" </>
-    [ "hello" </> GET text
-    , "users" </>
-        [ POST Registration user
-        , "login" </> POST {status = 200} Login user ]
-    , "user" </> authenticated
-        [ GET user
-        , PUT UserEdit user ]
-    , "profiles" </> str "username" </>
-        [ GET profile
-        , "follow" </> authenticated
-            [ POST () profile
-            , DELETE profile ] ]
-    , "tags" </> GET (wrapped (List String) "tags")
-    , "articles" </>
-        [ query Filters </> GET page
-        , authenticated
-            [ POST {name = "publish"} Draft article
-            , "feed" </> pagination </> GET page ]
-        , str "slug" </>
-            [ GET article
-            , authenticated
-                [ PUT ArticleEdit article
-                , DELETE noContent
-                , "favorite" </>
-                    [ POST () article
-                    , DELETE article ] ]
-            , "comments" </>
-                [ GET (wrapped (List Comment) "comments")
-                , authenticated [POST Message comment]
-                , nat "id" </>
-                    [ GET comment
-                    , authenticated
-                        [ PUT Message comment
-                        , DELETE noContent ] ] ] ] ] ]
+    "api" </> do
+        "hello" </> GET text
+        "users" </> do
+            POST Registration user
+            "login" </> POST {status = 200} Login user
+        authenticated $ "user" </> do
+            GET user
+            PUT UserEdit user
+        "profiles" </> str "username" </> do
+            GET profile
+            authenticated $ "follow" </> do
+                POST () profile
+                DELETE profile
+        "tags" </> GET (wrapped (List String) "tags")
+        "articles" </> do
+            query Filters </> GET page
+            authenticated $ do
+                POST {name = "publish"} Draft article
+                "feed" </> query Pagination </> GET page
+            str "slug" </> do
+                GET article
+                authenticated $ do
+                    PUT ArticleEdit article
+                    DELETE noContent
+                    "favorite" </> do
+                        POST () article
+                        DELETE article
+                "comments" </> do
+                    GET (wrapped (List Comment) "comments")
+                    authenticated $ POST Message comment
+                    nat "id" </> do
+                        GET comment
+                        authenticated $ do
+                            PUT Message comment
+                            DELETE noContent
 
 %runElab deriveClient "Conduit" `{endpoints}

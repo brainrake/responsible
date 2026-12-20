@@ -24,6 +24,7 @@ modules =
     Responsible,
     Responsible.API,
     Responsible.API.Derive,
+    Responsible.API.Do,
     Responsible.API.Input,
     Responsible.API.Literals,
     Responsible.API.Output,
