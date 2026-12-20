@@ -52,7 +52,7 @@ tryServe tries (addr, port) api =
             putStrLn $ "Error binding socket. errno=" ++ show n
             primIO $ close sock
             tryServe (tries - 1) (addr, port + 1) api
-        0 <- primIO $ listen sock
+        0 <- primIO $ Network.Socket.listen sock
         | n => do
             putStrLn $ "Error listening on socket. errno=" ++ show n
             primIO $ close sock
@@ -64,9 +64,9 @@ tryServe tries (addr, port) api =
 
 ||| Run a sequential HTTP development server, trying higher ports if needed.
 export
-devServer :
-    NetworkAddress  ->
+listen :
+    NetworkAddress ->
     (forall e1. Has [Context Request, State Route String, CanIO, Log] e1 => Application (NoRoute :: e1)) ->
     (CanIO e2 => App {l=MayThrow} e2 ())
-devServer addr api =
+listen addr api =
     tryServe 10 addr api

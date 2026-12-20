@@ -7,7 +7,7 @@ import System.File
 
 -- The native transport is plain HTTP. Use curl for these two HTTPS origins.
 https : String -> Client
-https origin = localClient $ \req => do
+https origin = local $ \req => do
     let args = ["curl", "-q", "-sS", "--max-time", "10", "--max-filesize", "2097152",
                 "--write-out", "%{http_code}"]
     let body = if req.method == Post then ["--json", req.body] else []
@@ -21,7 +21,7 @@ https origin = localClient $ \req => do
     if size < 0 then pure badGateway else
         pure (MkResponse (cast (strSubstr size 3 text)) [] (strSubstr 0 size text))
 
-fetch : (CanIO e, Exception Response e) => ClientResult Response -> App e JSON
+fetch : (CanIO e, Exception Response e) => Result Response -> App e JSON
 fetch call = do
     result <- primIO call
     let Right value = the (Either ClientError JSON) (result >>= expectJSON)
@@ -69,4 +69,4 @@ main = do
         | Nothing => die "Usage: pokepeare [-i IPv4] [-p PORT]"
     let dex = https "https://pokeapi.co/api/v2"
     let translator = https "https://api.funtranslations.com"
-    run $ devServer addr (pokepeare dex translator)
+    run $ listen addr (pokepeare dex translator)

@@ -1,6 +1,7 @@
 module Examples.Conduit.API
 
 import Responsible.API.Derive
+import Responsible.API.Literals
 import public Examples.Conduit.Model
 
 %language ElabReflection
@@ -9,54 +10,51 @@ public export
 pagination : Input (Arg (Nat, Nat))
 pagination = imap (\p => (p.limit, p.offset)) (uncurry PageBy) queryFields
 
--- Keep literal segments local so clients still infer ordinary strings.
-fromString : String -> Input Skip
-fromString = s
-
 public export
 endpoints : API
 endpoints =
-    let user = wrappedOutput UserInfo "user"
-        profile = wrappedOutput Profile "profile" 200
-        article = wrappedOutput ArticleInfo "article"
-        comment = wrappedOutput CommentInfo "comment"
-        page = jsonOutput ArticlePage 200 in
-    group "api"
-    [ GET "hello" "hello" (textOutput 200)
-    , group "users"
-        [ POST "register" (jsonInput Registration) (user 201)
-        , POST "login" ("login" </> jsonInput Login) (user 200) ]
-    , authenticated
-        [ GET "currentUser" "user" (user 200)
-        , PUT "editUser" ("user" </> jsonInput UserEdit) (user 200) ]
-    , under ("profiles" </> str "username")
-        [ GET "profile" blank profile
+    let user = wrapped UserInfo "user"
+        profile = wrapped Profile "profile" 200
+        article = wrapped ArticleInfo "article"
+        comment = wrapped CommentInfo "comment"
+        page = json ArticlePage 200 in
+    "api" </>
+    [ "hello" </> GET "hello" (text 200)
+    , "users" </>
+        [ jsonBody Registration </> POST "register" (user 201)
+        , "login" </> jsonBody Login </> POST "login" (user 200) ]
+    , "user" </> authenticated
+        [ GET "currentUser" (user 200)
+        , jsonBody UserEdit </> PUT "editUser" (user 200) ]
+    , "profiles" </> str "username" </>
+        [ GET "profile" profile
+        , "follow" </> authenticated
+            [ POST "follow" profile
+            , DELETE "unfollow" profile ] ]
+    , "tags" </> GET "tags" (wrapped (List String) "tags" 200)
+    , "articles" </>
+        [ query Filters </> GET "listArticles" page
         , authenticated
-            [ POST "follow" "follow" profile
-            , DELETE "unfollow" "follow" profile ] ]
-    , GET "tags" "tags" (wrappedOutput (List String) "tags" 200)
-    , group "articles"
-        [ GET "listArticles" (query Filters) page
-        , authenticated
-            [ POST "publish" (jsonInput Draft) (article 201)
-            , GET "feed" ("feed" </> pagination) page ]
-        , under (str "slug")
-            [ GET "article" blank (article 200)
+            [ jsonBody Draft </> POST "publish" (article 201)
+            , "feed" </> pagination </> GET "feed" page ]
+        , str "slug" </>
+            [ GET "article" (article 200)
             , authenticated
-                [ PUT "editArticle" (jsonInput ArticleEdit) (article 200)
-                , DELETE "deleteArticle" blank (emptyAt 204)
-                , POST "favorite" "favorite" (article 200)
-                , DELETE "unfavorite" "favorite" (article 200) ]
-            , group "comments"
-                [ GET "comments" blank (wrappedOutput (List CommentInfo) "comments" 200)
-                , authenticated [POST "addComment" (jsonInput Message) (comment 201)]
-                , under (nat "id")
-                    [ GET "comment" blank (comment 200)
+                [ jsonBody ArticleEdit </> PUT "editArticle" (article 200)
+                , DELETE "deleteArticle" (empty 204)
+                , "favorite" </>
+                    [ POST "favorite" (article 200)
+                    , DELETE "unfavorite" (article 200) ] ]
+            , "comments" </>
+                [ GET "comments" (wrapped (List CommentInfo) "comments" 200)
+                , authenticated [jsonBody Message </> POST "addComment" (comment 201)]
+                , nat "id" </>
+                    [ GET "comment" (comment 200)
                     , authenticated
-                        [ PUT "editComment" (jsonInput Message) (comment 200)
-                        , DELETE "deleteComment" blank (emptyAt 204) ] ] ] ] ] ]
+                        [ jsonBody Message </> PUT "editComment" (comment 200)
+                        , DELETE "deleteComment" (empty 204) ] ] ] ] ] ]
 
-%runElab deriveAPI "Conduit" `{endpoints}
+%runElab deriveClient "Conduit" `{endpoints}
 
 export
 asUser : String -> Client -> ConduitClient

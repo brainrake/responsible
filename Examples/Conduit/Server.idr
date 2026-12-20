@@ -74,7 +74,7 @@ setFavorite add slug = do
     articleInfo view updated
 
 server : ServerSpec
-server = Handlers `{endpoints} `{User} `{ConduitEffects}
+server = Server `{endpoints} `{User} `{ConduitEffects}
 
 %runElab declareAPI server
 
@@ -199,4 +199,4 @@ api = do
 main : IO ()
 main = do
     store <- newStore
-    run $ devServer "127.0.0.1:8000" (newContext store api)
+    run $ listen "127.0.0.1:8000" (newContext store api)

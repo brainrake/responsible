@@ -1,19 +1,20 @@
 module Examples.HelloAPI
 
 import Responsible
+import Responsible.API.Literals
 
 %language ElabReflection
 
 public export
 endpoints : API
-endpoints = group "hello"
-    [ GET "hello" blank (textOutput 200)
-    , POST "postHere" (s "post-here") (textOutput 200)
-    , GET "greet" (str "name") (textOutput 200)
+endpoints = "hello" </>
+    [ GET "hello" (text 200)
+    , "post-here" </> POST "postHere" (text 200)
+    , str "name" </> GET "greet" (text 200)
     ]
 
 server : ServerSpec
-server = PublicAPI "Hello" `{endpoints}
+server = Public "Hello" `{endpoints}
 
 %runElab declareAPI server
 
@@ -24,4 +25,4 @@ greet name = pure ("Hello, " ++ name ++ "!")
 %runElab exportAPI "api" server
 
 main : IO ()
-main = run $ devServer "127.0.0.1:8000" api
+main = run $ listen "127.0.0.1:8000" api

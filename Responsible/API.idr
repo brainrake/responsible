@@ -26,36 +26,45 @@ API = List Endpoint
 
 ||| Look up an endpoint by its operation name at runtime.
 public export
-operation : API -> String -> Maybe Endpoint
-operation [] _ = Nothing
-operation (op :: rest) key = if op.name == key then Just op else operation rest key
+lookup : API -> String -> Maybe Endpoint
+lookup [] _ = Nothing
+lookup (op :: rest) key = if op.name == key then Just op else lookup rest key
 
 ||| Define a named operation for an HTTP method.
 public export
-endpoint : {slot : Slot} -> {b : Type} -> Method -> String -> Input slot -> Output b -> API
-endpoint {slot} {b} verb name input output = [EndpointDef name verb slot b input output False]
+endpoint : {b : Type} -> Method -> String -> Output b -> API
+endpoint {b} verb name output = [EndpointDef name verb Skip b blank output False]
 
-||| Define a named operation from its request input and response output.
+||| End a route with its operation name and response.
 public export
-GET, POST, PUT, DELETE : {slot : Slot} -> {b : Type} -> String -> Input slot -> Output b -> API
+GET, POST, PUT, DELETE : {b : Type} -> String -> Output b -> API
 GET = endpoint Get
 POST = endpoint Post
 PUT = endpoint Put
 DELETE = endpoint Delete
 
-||| Prepend a shared input to every nested operation.
+||| Accept either a single API or a group of APIs after a prefix.
 public export
-under : {l : Slot} -> Input l -> List API -> API
-under {l} part groups = map prepend (concat groups)
+interface Routes a where
+    ||| Flatten a list of endpoints or APIs in declaration order.
+    routes : List a -> API
+
+public export
+Routes Endpoint where
+    routes = id
+
+public export
+Routes API where
+    routes = concat
+
+||| Prefix every operation in an API or group with an input.
+public export
+(</>) : {l : Slot} -> Routes a => Input l -> List a -> API
+(</>) {l} part groups = map prepend (routes groups)
   where
     prepend : Endpoint -> Endpoint
     prepend (EndpointDef n m r b input output auth) =
-        EndpointDef n m (combine l r) b (part </> input) output auth
-
-||| Prefix nested operations with a literal path segment.
-public export
-group : String -> List API -> API
-group segment = under (s segment)
+        EndpointDef n m (combine l r) b (pair part input) output auth
 
 ||| Require a principal for every nested operation.
 public export
@@ -64,16 +73,16 @@ authenticated groups = map (\op => { protected := True } op) (concat groups)
 
 ||| Select an operation with a compile-time check that its name exists.
 public export
-named : (api : API) -> (key : String) -> {auto 0 exists : So (isJust (operation api key))} -> Endpoint
-named api key {exists} with (operation api key)
+named : (api : API) -> (key : String) -> {auto 0 exists : So (isJust (lookup api key))} -> Endpoint
+named api key {exists} with (lookup api key)
     named api key {exists = Oh} | Just op = op
 
 ||| Render the path and query components of a request.
 export
-urlFrom : Pieces -> String
-urlFrom parts = withQuery ("/" ++ joinBy "/" (map urlEncode parts.segments)) parts.params
+renderURL : Parts -> String
+renderURL parts = withQuery ("/" ++ joinBy "/" (map urlEncode parts.segments)) parts.params
 
 ||| Render the path and query string for an endpoint and its arguments.
 export
 url : (op : Endpoint) -> Value op.slot -> String
-url op args = urlFrom (op.input.write args)
+url op args = renderURL (op.input.write args)

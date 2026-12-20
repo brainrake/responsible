@@ -19,4 +19,4 @@ api = with Network.HTTP.Route.get do
         ]
 
 main : IO ()
-main = run $ devServer "127.0.0.1:8000" api
+main = run $ listen "127.0.0.1:8000" api

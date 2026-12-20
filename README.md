@@ -30,23 +30,26 @@ Open [localhost:8000/hello/Ada](http://127.0.0.1:8000/hello/Ada) or use the port
 
 [HelloAPI](Examples/HelloAPI.idr) and [Conduit](Examples/Conduit/Server.idr) define one `ServerSpec`. Use `%runElab declareAPI server` before the handlers and `%runElab exportAPI "api" server` after them.
 
-Use `deriveAPI` for a standalone client:
+Prefix an operation or list of routes with `</>`. Use `segment "notes"` for a literal segment, or import `Responsible.API.Literals` to write just `"notes"`. End each route with a verb, operation name and output.
+
+Use `deriveClient` for a standalone client:
 
 ```idris
 module Notes
 
 import Responsible
+import Responsible.API.Literals
+
 %language ElabReflection
 
 public export
 notes : API
-notes = group "notes"
-    [ GET "lookupNote" (nat "id") (optional (jsonOutput String 200)) ]
+notes = "notes" </> nat "id" </> GET "lookupNote" (optional (json String 200))
 
-%runElab deriveAPI "Notes" `{notes}
+%runElab deriveClient "Notes" `{notes}
 ```
 
-`(connectNotes client).lookupNote 42` calls `GET /notes/42` and returns `ClientResult (Maybe String)`. A 404 becomes `Right Nothing`. See [Tests/API.idr](Tests/API.idr) for the matching server and `openAPI "Notes" "1.0" notes` for the API document.
+`(connectNotes client).lookupNote 42` calls `GET /notes/42` and returns `Result (Maybe String)`. A 404 becomes `Right Nothing`. See [Tests/API.idr](Tests/API.idr) for the matching server and `openAPI "Notes" "1.0" notes` for the API document.
 
 ## Conduit Example
 

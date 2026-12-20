@@ -25,6 +25,7 @@ modules =
     Responsible.API,
     Responsible.API.Derive,
     Responsible.API.Input,
+    Responsible.API.Literals,
     Responsible.API.Output,
     Responsible.Client,
     Responsible.OpenAPI,

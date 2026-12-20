@@ -53,7 +53,7 @@ sendRequest m target = perform (requestFromTarget m target [] "") api
 
 pokemon : String -> IO Response
 pokemon name = perform (requestFromTarget Get ("/pokemon/" ++ name) [] "") $
-    pokepeare (localClient dex) (localClient translator)
+    pokepeare (local dex) (local translator)
   where
     dex : Request -> IO Response
     dex req = pure $ case req.path of
@@ -73,7 +73,7 @@ main = do
     let body = decodeRequest "POST /posts HTTP/1.1\r\nX-Empty:\r\nContent-Length: 7\r\n\r\n\r\nhello"
     let json = ok (JObject [("msg", JString "hello")])
     let numbers = \s => perform (requestFromTarget Post "/numbers" [("content-type", "Application/JSON; charset=utf-8")] s) api
-    let client = localClient (\req => perform req api)
+    let client = local (\req => perform req api)
     let (addr, port) = the NetworkAddress "192.0.2.255:65535"
     runTests
         [ check "checked IPv4 literal" ("192.0.2.255", 65535) (show addr, port)
@@ -144,9 +144,9 @@ main = do
                     ])
         , do result <- sendJSON client Post "/numbers" (the (List Nat) [1,2])
              check "client JSON round trip" (Just (the (List Nat) [1,2])) (either (const Nothing) Just (result >>= expectJSON))
-        , do result <- the (ClientResult String) (getJSON client "/missing")
+        , do result <- the (Result String) (getJSON client "/missing")
              check "client preserves HTTP failures" (the Int 404) (case result of Left (UnexpectedStatus r) => r.code; _ => 0)
-        , do result <- the (ClientResult String) (getJSON client "/")
+        , do result <- the (Result String) (getJSON client "/")
              check "client reports invalid JSON" True (case result of Left (InvalidJSON _) => True; _ => False)
         , do result <- request (withHeader ("Content-Length", "1") client) Get "/"
              check "transport owns Content-Length" True (case result of Left (InvalidRequest _) => True; _ => False)

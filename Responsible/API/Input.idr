@@ -37,8 +37,8 @@ data Part = Literal String | PathParam String JSON | QueryParam String Bool JSON
 
 ||| Request components before URL and body encoding.
 public export
-record Pieces where
-    constructor Parts
+record Parts where
+    constructor MkParts
     segments : List String
     params : List (String, String)
     headers : Headers
@@ -52,18 +52,17 @@ record Input (slot : Slot) where
     ||| Decode captures and request data, returning any unused captures.
     read : List String -> Request -> Either String (Value slot, List String)
     ||| Split a typed argument into request components.
-    write : Value slot -> Pieces
+    write : Value slot -> Parts
 
 ||| Match no additional input and supply no argument.
 public export
 blank : Input Skip
-blank = MkInput [] (\captures, _ => Right ((), captures)) (\_ => Parts [] [] [] Nothing)
+blank = MkInput [] (\captures, _ => Right ((), captures)) (\_ => MkParts [] [] [] Nothing)
 
 ||| Match a literal path segment without adding an argument.
 public export
-s : String -> Input Skip
-s literal = MkInput [Literal literal] blank.read (\_ => Parts [literal] [] [] Nothing)
-
+segment : String -> Input Skip
+segment literal = MkInput [Literal literal] blank.read (\_ => MkParts [literal] [] [] Nothing)
 
 parseParam : FromParam a => String -> String -> Either String a
 parseParam label raw = case fromParam raw of
@@ -72,9 +71,9 @@ parseParam label raw = case fromParam raw of
 
 ||| Capture a named path segment as the specified type.
 public export
-pathParam : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
-pathParam a name = MkInput [PathParam name (paramSchema {a})] consume
-    (\value => Parts [toParam value] [] [] Nothing)
+capture : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
+capture a name = MkInput [PathParam name (paramSchema {a})] consume
+    (\value => MkParts [toParam value] [] [] Nothing)
   where
     consume : List String -> Request -> Either String (a, List String)
     consume [] _ = Left ("Missing path parameter: " ++ name)
@@ -85,7 +84,7 @@ pathParam a name = MkInput [PathParam name (paramSchema {a})] consume
 ||| Infer the capture type from the expected input type.
 public export
 path : {a : Type} -> (FromParam a, ToParam a) => String -> Input (Arg a)
-path {a} = pathParam a
+path {a} = capture a
 
 ||| Capture a named path segment as a string.
 public export
@@ -121,9 +120,9 @@ queryOpt a name = MkInput [QueryParam name False (paramSchema {a})] consume emit
         [[]] => Left ("Missing query parameter value: " ++ name)
         _ => Left ("Repeated query parameter: " ++ name)
 
-    emit : Maybe a -> Pieces
+    emit : Maybe a -> Parts
     emit Nothing = blank.write ()
-    emit (Just value) = Parts [] [(name, toParam value)] [] Nothing
+    emit (Just value) = MkParts [] [(name, toParam value)] [] Nothing
 
 ||| Describe a required query parameter that must occur exactly once.
 public export
@@ -160,16 +159,11 @@ public export
 query : (a : Type) -> HasQuery a => Input (Arg a)
 query a = queryFields {a}
 
-||| Explicit alias for `query`.
-public export
-queryRecord : (a : Type) -> HasQuery a => Input (Arg a)
-queryRecord = query
-
 ||| Require a single header, matching its name case-insensitively.
 public export
-requestHeader : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
-requestHeader a name = MkInput [HeaderParam name (paramSchema {a})] consume
-    (\value => Parts [] [] [(name, toParam value)] Nothing)
+header : (a : Type) -> (FromParam a, ToParam a) => String -> Input (Arg a)
+header a name = MkInput [HeaderParam name (paramSchema {a})] consume
+    (\value => MkParts [] [] [(name, toParam value)] Nothing)
   where
     consume : List String -> Request -> Either String (a, List String)
     consume captures req = case filter (\(key, _) => toLower key == toLower name) req.headers of
@@ -181,20 +175,21 @@ requestHeader a name = MkInput [HeaderParam name (paramSchema {a})] consume
 
 ||| Describe a JSON request body with an explicit schema.
 public export
-bodyJSON : (a : Type) -> (FromJSON a, ToJSON a) => JSON -> Input (Arg a)
-bodyJSON a schema = MkInput [Body schema] consume
-    (\value => Parts [] [] [] (Just (toJSON value)))
+jsonBodyWith : (a : Type) -> (FromJSON a, ToJSON a) => JSON -> Input (Arg a)
+jsonBodyWith a schema = MkInput [Body schema] consume
+    (\value => MkParts [] [] [] (Just (toJSON value)))
   where
     consume : List String -> Request -> Either String (a, List String)
     consume captures req = case decodeJSON req.body of
         Left err => Left (show err)
         Right value => Right (value, captures)
 
-mergePieces : Pieces -> Pieces -> Pieces
-mergePieces left right = Parts (left.segments ++ right.segments)
-                               (left.params ++ right.params)
-                               (left.headers ++ right.headers)
-                               (left.payload <|> right.payload)
+mergeParts : Parts -> Parts -> Parts
+mergeParts left right =
+    MkParts (left.segments ++ right.segments)
+            (left.params ++ right.params)
+            (left.headers ++ right.headers)
+            (left.payload <|> right.payload)
 
 ||| Combine inputs in order, omitting literal segments from the argument.
 public export
@@ -217,11 +212,11 @@ pair {l} {r} left right = MkInput (left.parts ++ right.parts) consume emit
         (b, remaining) <- right.read rest req
         Right (joinValues l r a b, remaining)
 
-    emit : Value (combine l r) -> Pieces
+    emit : Value (combine l r) -> Parts
     emit value = let (a, b) = splitValues l r value in
-        mergePieces (left.write a) (right.write b)
+        mergeParts (left.write a) (right.write b)
 
-public export infixl 6 </>
+public export infixr 6 </>
 
 ||| Compose request inputs from left to right.
 public export
@@ -230,5 +225,5 @@ public export
 
 ||| Use a type's codecs and schema for a JSON request body.
 public export
-jsonInput : (a : Type) -> (HasSchema a, FromJSON a, ToJSON a) => Input (Arg a)
-jsonInput a = bodyJSON a (schemaOf a)
+jsonBody : (a : Type) -> (HasSchema a, FromJSON a, ToJSON a) => Input (Arg a)
+jsonBody a = jsonBodyWith a (schemaOf a)

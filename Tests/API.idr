@@ -1,6 +1,7 @@
 module Tests.API
 
 import Responsible
+import Responsible.API.Literals
 import Responsible.Test
 import Examples.HelloAPI
 
@@ -30,17 +31,20 @@ failing "Optional query field cannot have a default"
     %runElab deriveQueryWith [("label", `("test"))] `{SchemaOnly}
 
 commentPath : Input (Arg (String, Nat))
-commentPath = path "slug" </> s "comments" </> path "id"
+commentPath = path "slug" </> "comments" </> path "id"
+
+replies : API
+replies = capture String "slug" </> segment "comments" </> nat "id" </> nat "reply" </> GET "reply" (text 200)
 
 public export
 spec : API
-spec = group "notes"
-    [ GET "searchNotes" (s "search" </> query Search) (textOutput 200)
-    , GET "lookupNote" (nat "id") (optional (jsonOutput String 200))
-    , authenticated [POST "writeNote" (jsonInput String) (jsonOutput String 201)]
+spec = "notes" </>
+    [ "search" </> query Search </> GET "searchNotes" (text 200)
+    , nat "id" </> GET "lookupNote" (optional (json String 200))
+    , authenticated [jsonBody String </> POST "writeNote" (json String 201)]
     ]
 
-%runElab deriveAPI "Notes" `{spec}
+%runElab deriveClient "Notes" `{spec}
 
 Principal : Type
 Principal = String
@@ -69,24 +73,24 @@ failing "Can't find an implementation for Context"
 
 namespace Incomplete
     failing "Missing handler: searchNotes"
-        incomplete : List (Bound String Init)
+        incomplete : List (Binding String Init)
         incomplete = %runElab bindAPI `{spec}
 
     failing "Missing handler: hello"
-        %runElab exportAPI "incompleteAPI" (PublicAPI "Hello" `{Examples.HelloAPI.endpoints})
+        %runElab exportAPI "incompleteAPI" (Public "Hello" `{Examples.HelloAPI.endpoints})
 
 failing "Mismatch between"
-    badClient : NotesClient -> ClientResult (Maybe String)
+    badClient : NotesClient -> Result (Maybe String)
     badClient client = client.lookupNote True
 
 duplicate : API
-duplicate = GET "first" (s "same") (emptyAt 204) ++ GET "second" (s "same") (emptyAt 204)
+duplicate = "same" </> [GET "first" (empty 204), GET "second" (empty 204)]
 
 failing "Duplicate route"
-    %runElab deriveAPI "Duplicate" `{Tests.API.duplicate}
+    %runElab deriveClient "Duplicate" `{Tests.API.duplicate}
 
 publicNotes : ServerSpec
-publicNotes = PublicAPI "PublicNotes" `{Tests.API.spec}
+publicNotes = Public "PublicNotes" `{Tests.API.spec}
 
 failing "Protected operation in public API: writeNote"
     %runElab declareAPI publicNotes
@@ -97,22 +101,26 @@ failing "Protected operation in public API: writeNote"
 export
 apiTests : IO ()
 apiTests = do
-    let client = localClient (\req => perform req (runAPI (Just "alice")))
+    let client = local (\req => perform req (runAPI (Just "alice")))
     let notes = connectNotes client
-    let greetings = connectHello (localClient (\req => perform req Examples.HelloAPI.api))
+    let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
     runTests
         [ check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.hello))
         , check "Hello POST" "Hello, Http! /hello/post-here" (either show id !(greetings.postHere))
         , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.greet "Ada Lovelace"))
         , check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
+        , check "captures nest to the right" "/hello/comments/42/7"
+                (url (named replies "reply") ("hello", (42, 7)))
+        , do let parts = (header String "X-Reader" </> queryParam Nat "page").write ("alice", 2)
+             check "header and query inputs" ([("X-Reader", "alice")], "/?page=2") (parts.headers, renderURL parts)
         , check "inferred captures render by type" ["hello world", "comments", "42"]
                 (commentPath.write ("hello world", 42)).segments
         , check "inferred captures parse by type" (Right (("hello world", 42), []))
                 (commentPath.read ["hello world", "42"] (requestFromTarget Get "/" [] ""))
         , check "inferred captures reject invalid numbers" (Left "Invalid path parameter: id")
                 (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))
-        , do let response = (textOutput 202).encode "hello"
+        , do let response = (text 202).encode "hello"
              check "text status and body" (202, "hello") (response.code, response.body)
         , do Right text <- notes.searchNotes (Find "A + B & café") | Left err => check "search" "success" (show err)
              check "single required query field round trip" "A + B & café" text
@@ -124,6 +132,8 @@ apiTests = do
              check "repeated required query field" 400 r.code
         , do Right note <- notes.lookupNote 1 | Left err => check "lookup" "success" (show err)
              check "typed response" (Just "first") note
+        , do Right r <- raw client (named spec "lookupNote") 2 | Left err => check "raw" "success" (show err)
+             check "raw response retains the declared status" 404 r.code
         , do Right note <- call client (named spec "lookupNote") 2
                 | Left err => check "optional" "success" (show err)
              check "declared 404 is a value" Nothing note

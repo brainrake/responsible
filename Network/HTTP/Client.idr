@@ -20,8 +20,8 @@ Show ClientError where
 
 ||| The result of a client call, including possible failures.
 public export
-ClientResult : Type -> Type
-ClientResult a = IO (Either ClientError a)
+Result : Type -> Type
+Result a = IO (Either ClientError a)
 
 ||| An HTTP transport with a base path and default headers.
 export
@@ -33,13 +33,13 @@ record Client where
 
 ||| Connect over plain HTTP to an IPv4 address and port.
 export
-httpClient : NetworkAddress -> Client
-httpClient address = MkClient (exchange address) "" []
+http : NetworkAddress -> Client
+http address = MkClient (exchange address) "" []
 
 ||| Send requests to an in-memory handler without opening a socket.
 export
-localClient : (Request -> IO Response) -> Client
-localClient handle = MkClient dispatch "" []
+local : (Request -> IO Response) -> Client
+local handle = MkClient dispatch "" []
   where
     dispatch : Method -> String -> Headers -> String -> IO (Either String Response)
     dispatch m path hs body = Right <$> handle (requestFromTarget m path hs body)
@@ -56,7 +56,7 @@ withBasePath path = { basePath := path }
 
 ||| Send a text body and return the response regardless of status.
 export
-requestBody : Client -> Method -> String -> String -> ClientResult Response
+requestBody : Client -> Method -> String -> String -> Result Response
 requestBody client verb path body = do
     let target = client.basePath ++ path
     let True = isPrefixOf "/" target && all (\c => c > ' ' && ord c < 127 && c /= '#') (unpack target)
@@ -74,12 +74,12 @@ requestBody client verb path body = do
 
 ||| Send a request with an empty body.
 export
-request : Client -> Method -> String -> ClientResult Response
+request : Client -> Method -> String -> Result Response
 request client verb path = requestBody client verb path ""
 
 ||| Encode the body as JSON and set its content type.
 export
-sendJSON : ToJSON a => Client -> Method -> String -> a -> ClientResult Response
+sendJSON : ToJSON a => Client -> Method -> String -> a -> Result Response
 sendJSON client verb path value =
     requestBody (withHeader ("Content-Type", "application/json") client) verb path (show (toJSON value))
 
@@ -94,7 +94,7 @@ expectJSON r =
 
 ||| Request JSON with GET and decode a successful response.
 export
-getJSON : FromJSON a => Client -> String -> ClientResult a
+getJSON : FromJSON a => Client -> String -> Result a
 getJSON client path = do
     result <- request (withHeader ("Accept", "application/json") client) Get path
     pure (result >>= expectJSON)

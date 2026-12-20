@@ -17,7 +17,7 @@ Handler principal e op = if op.protected
 
 ||| An endpoint paired with a handler of the required type.
 public export
-record Bound (principal : Type) (e : List Error) where
+record Binding (principal : Type) (e : List Error) where
     constructor Bind
     op : Endpoint
     handler : Handler principal e op
@@ -38,10 +38,10 @@ hasBody _ = False
 
 ||| Dispatch in order, supplying the principal only to protected handlers.
 export
-serve : {principal : Type} -> Routing e => Maybe principal -> List (Bound principal e) -> Application e
+serve : {principal : Type} -> Routing e => Maybe principal -> List (Binding principal e) -> Application e
 serve user bindings = Network.HTTP.Route.concat (map dispatch bindings)
   where
-    dispatch : Bound principal e -> Application e
+    dispatch : Binding principal e -> Application e
     dispatch (Bind op handler) = walk op.input.parts []
       where
         walk : List Part -> List String -> Application e
@@ -60,5 +60,5 @@ serve user bindings = Network.HTTP.Route.concat (map dispatch bindings)
 
 ||| Serve public handlers without a principal.
 export
-servePublic : Routing e => List (Bound Void e) -> Application e
+servePublic : Routing e => List (Binding Void e) -> Application e
 servePublic = serve Nothing

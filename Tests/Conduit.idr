@@ -8,12 +8,12 @@ import Examples.Conduit.Server
 import Examples.Conduit.Store
 import System
 
-success : ClientResult a -> IO a
+success : Result a -> IO a
 success action = do
     Right result <- action | Left err => die (show err)
     pure result
 
-checkError : String -> Int -> ClientResult a -> IO Bool
+checkError : String -> Int -> Result a -> IO Bool
 checkError name expected action = do
     Left (UnexpectedStatus r) <- action
         | Left err => die (name ++ ": " ++ show err)
@@ -77,7 +77,7 @@ exercise client = do
         , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
                 (url (named endpoints "listArticles") (FilterBy (Just "a+b") Nothing Nothing 5 2))
         , do let Right (FilterBy tag author fan limit offset, []) =
-                    (queryRecord Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
+                    (query Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
                     | _ => die "Failed to decode article filters"
              check "derived pagination defaults" (Nothing, Just "alice", Nothing, 20, 0) (tag, author, fan, limit, offset)
         , do r <- success (request client Get "/api/articles?limit=oops")
@@ -178,7 +178,7 @@ export
 conduitTests : IO ()
 conduitTests = do
     store <- newStore
-    exercise (localClient (\req => perform req (newContext store Examples.Conduit.Server.api)))
+    exercise (local (\req => perform req (newContext store Examples.Conduit.Server.api)))
 
 -- Opt in to running the same workflow against a fresh local demo server.
 main : IO ()
@@ -186,4 +186,4 @@ main = do
     [_, port] <- getArgs | _ => die "Usage: conduit-tests PORT"
     let Just n = the (Maybe Int) (fromParam port) | Nothing => die "Invalid port"
     unless (n > 0 && n <= 65535) (die "Invalid port")
-    exercise (httpClient (IPv4Addr 127 0 0 1, n))
+    exercise (http (IPv4Addr 127 0 0 1, n))

@@ -48,7 +48,7 @@ clientDecls : String -> Operations -> List Decl
 clientDecls label ops =
     let recordName = ident (label ++ "Client")
         ctor = ident ("Mk" ++ label ++ "Client")
-        fields = map (\(n, _, op) => MkIField EmptyFC MW ExplicitArg (ident n) `(ClientFn ~(op))) ops
+        fields = map (\(n, _, op) => MkIField EmptyFC MW ExplicitArg (ident n) `(Call ~(op))) ops
         fn = ident ("connect" ++ label)
         ty = `(Client -> ~(IVar EmptyFC recordName))
         client = IVar EmptyFC (ident "transportClient")
@@ -66,8 +66,8 @@ handlerDecls user extra = map $ \(n, _, op) =>
 
 ||| Validate an API and generate a flat client record and connector.
 export
-deriveAPI : String -> Name -> Elab ()
-deriveAPI label source = declare (clientDecls label !(operations source))
+deriveClient : String -> Name -> Elab ()
+deriveClient label source = declare (clientDecls label !(operations source))
 
 ||| Declare handlers with request context, response errors and application effects.
 export
@@ -86,15 +86,15 @@ publicOperations source = do
 public export
 data ServerSpec
     = ||| Generate a client and public handlers with request context.
-      PublicAPI String Name
+      Public String Name
     | ||| Use an API, principal type and application effects, in that order.
-      Handlers Name Name Name
+      Server Name Name Name
 
 ||| Declare handler signatures before their definitions.
 export
 declareAPI : ServerSpec -> Elab ()
-declareAPI (Handlers source principal effects) = declareHandlers source principal effects
-declareAPI (PublicAPI label source) = do
+declareAPI (Server source principal effects) = declareHandlers source principal effects
+declareAPI (Public label source) = do
     ops <- publicOperations source
     -- Keep client projections out of the handlers' namespace.
     declare [INamespace EmptyFC (MkNS ["Clients"]) (clientDecls label ops)]
@@ -115,7 +115,7 @@ bindingsFor ops = do
 
 ||| Bind each operation to its named handler in the current namespace.
 export
-bindAPI : Name -> Elab (List (Bound principal e))
+bindAPI : Name -> Elab (List (Binding principal e))
 bindAPI source = operations source >>= bindingsFor >>= check
 
 exportDefinition : String -> TTImp -> TTImp -> Elab ()
@@ -128,11 +128,11 @@ exportDefinition name ty body = do
 ||| Bind the handlers and export a named API or a dispatcher taking a Maybe principal.
 export
 exportAPI : String -> ServerSpec -> Elab ()
-exportAPI name (PublicAPI _ source) = do
+exportAPI name (Public _ source) = do
     bindings <- publicOperations source >>= bindingsFor
     let ty = `({0 e : List Error} -> Routing e => Application e)
     exportDefinition name ty `(respond (servePublic ~(bindings)))
-exportAPI name (Handlers source principal effects) = do
+exportAPI name (Server source principal effects) = do
     bindings <- operations source >>= bindingsFor
     let user = IVar EmptyFC principal
     let deps = IVar EmptyFC effects

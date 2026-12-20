@@ -11,4 +11,4 @@ basic = with Network.HTTP.Route.get do
         ]
 
 main : IO ()
-main = run $ devServer "127.0.0.1:8000" basic
+main = run $ listen "127.0.0.1:8000" basic
