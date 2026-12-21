@@ -224,9 +224,10 @@ deleteCommentsById slug id = do
 
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = withStore $ header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
+api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
 
 main : IO ()
 main = do
     store <- newStore
-    devServer "Conduit" endpoints (newContext store api)
+    serial <- synchronized
+    devServer "Conduit" endpoints $ serial $ newContext store api

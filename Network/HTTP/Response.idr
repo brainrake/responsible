@@ -91,8 +91,7 @@ created = encoded 201
 ||| Return 204 No Content.
 export
 noContent : Response
-noContent =
-    MkResponse 204 [] ""
+noContent = MkResponse 204 [] ""
 
 ||| Return 400 Bad Request with an encoded body.
 export
@@ -102,26 +101,22 @@ badRequest = encoded 400
 ||| Return 401 Unauthorized.
 export
 unauthorized : Response
-unauthorized =
-    MkResponse 401 [] ""
+unauthorized = MkResponse 401 [] ""
 
 ||| Return 403 Forbidden.
 export
 forbidden : Response
-forbidden =
-    MkResponse 403 [] ""
+forbidden = MkResponse 403 [] ""
 
 ||| Return 404 Not Found.
 export
 notFound : Response
-notFound =
-    MkResponse 404 [] ""
+notFound = MkResponse 404 [] ""
 
 ||| Return 405 Method Not Allowed.
 export
 methodNotAllowed : Response
-methodNotAllowed =
-    MkResponse 405 [] ""
+methodNotAllowed = MkResponse 405 [] ""
 
 ||| Return 415 Unsupported Media Type.
 export
@@ -131,23 +126,19 @@ unsupportedMediaType = MkResponse 415 [] ""
 ||| Return 500 Internal Server Error.
 export
 serverError : Response
-serverError =
-    MkResponse 500 [] ""
+serverError = MkResponse 500 [] ""
 
 ||| Return 502 Bad Gateway.
 export
 badGateway : Response
-badGateway =
-    MkResponse 502 [] ""
+badGateway = MkResponse 502 [] ""
 
 ||| Set or replace a response header by name.
 export
 setResponseHeader : Header -> Response -> Response
-setResponseHeader header =
-    { headers $= setHeader header }
+setResponseHeader h = { headers $= setHeader h }
 
 ||| Apply multiple response headers, preferring earlier entries.
 export
 setResponseHeaders : Headers -> Response -> Response
-setResponseHeaders headers =
-    { headers $= \hs => foldr setHeader hs headers  }
+setResponseHeaders hs response = foldr setResponseHeader response hs

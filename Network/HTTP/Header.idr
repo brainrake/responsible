@@ -7,14 +7,12 @@ import Data.String.Parser
 ||| A header name and value.
 public export
 Header : Type
-Header =
-    (String, String)
+Header = (String, String)
 
 ||| An ordered list of headers that can contain repeated names.
 public export
 Headers : Type
-Headers =
-    List Header
+Headers = List Header
 
 ||| Check HTTP header name and value characters.
 export
@@ -30,10 +28,7 @@ validHeader (k, v) = k /= "" && all token (unpack k) && all fieldChar (unpack v)
 ||| Serialize headers with CRLF line endings.
 export
 encodeHeaders : Headers -> String
-encodeHeaders headers =
-    case headers of
-        [] => ""
-        ((k, v) :: xs) => k ++ ": " ++ v ++ "\r\n" ++ encodeHeaders xs
+encodeHeaders = concatMap (\(k, v) => k ++ ": " ++ v ++ "\r\n")
 
 ||| Parse one header without consuming its line ending.
 export

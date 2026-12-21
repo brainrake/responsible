@@ -41,6 +41,4 @@ call client op = curryArgs {b = Result op.result} op.args $ \args => do
     Right response <- rawArgs client op args | Left err => pure (Left err)
     let True = accepts op.output response.code
         | False => pure (Left (UnexpectedStatus response))
-    pure $ case op.output.decode response of
-        Left err => Left (InvalidJSON err)
-        Right value => Right value
+    pure (mapFst InvalidJSON (op.output.decode response))

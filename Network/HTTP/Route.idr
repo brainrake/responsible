@@ -5,7 +5,6 @@ import public Data.JSON
 import public Web.Param
 import Data.List
 import Data.Maybe
-import Data.String.Parser
 import Data.String
 
 ||| State tag for the matched path prefix.
@@ -37,10 +36,8 @@ Exception NoRoute e => Monoid (Application e) where
 
 ||| Try routes in order until one handles the request.
 export
-concat : Exception NoRoute e =>
-    List (Application e) -> Application e
-concat apis =
-    foldr (<+>) (throw MkNoRoute) apis
+concat : Exception NoRoute e => List (Application e) -> Application e
+concat = foldr (<+>) neutral
 
 ||| Turn unmatched paths into 404 and method mismatches into 405 with `Allow`.
 export
@@ -55,30 +52,19 @@ handleNoRoute api =
 export
 router :
     Request ->
-    (Has [Context Request, State Route String ] e => Application (NoRoute :: e)) ->
+    (Has [Context Request, State Route String] e => Application (NoRoute :: e)) ->
     Application e
-router request api =
-    newContext request $ new {tag=Route} "" $ handleNoRoute $ api
-
-||| Read the current request.
-export
-getRequest : Context Request e =>
-    App e Request
-getRequest =
-    getContext Request
+router request api = newContext request $ new {tag=Route} "" $ handleNoRoute api
 
 ||| Read the path prefix matched so far.
 export
-getRoute : State Route String e =>
-    App e String
-getRoute =
-    get Route
+getRoute : State Route String e => App e String
+getRoute = get Route
 
 -- Route state is shared by alternatives. Restore it before propagating a miss.
-within : Has [ State Route String, Exception NoRoute ] e =>
-    String -> String -> Application e -> Application e
-within previous part api = do
-    put Route (previous ++ "/" ++ part)
+within : Has [State Route String, Exception NoRoute] e => String -> String -> Application e -> Application e
+within previous next api = do
+    put Route next
     catch api $ \miss => do
         put Route previous
         throw (the NoRoute miss)
@@ -86,73 +72,64 @@ within previous part api = do
 ||| Match a literal path segment and backtrack if the nested handler misses.
 export
 route : Routing e => String -> Application e -> Application e
-route urlPart api = do
-    request <- getRequest
-    route <- getRoute
-    let rest = strSubstr (strLength route) (strLength request.path) request.path
-    let part = "/" ++ urlPart
-    let True = rest == part || isPrefixOf (part ++ "/") rest
-    | _ => throw MkNoRoute
-    within route urlPart api
+route part api = do
+    previous <- getRoute
+    let next = previous ++ "/" ++ part
+    let path = (context Request).path
+    unless (path == next || isPrefixOf (next ++ "/") path) (throw MkNoRoute)
+    within previous next api
 
 ||| Try alternatives under a common literal path segment.
 export
 routes : Routing e => String -> List (Application e) -> Application e
-routes str as =
-    route str $ concat as
+routes part apis = route part (concat apis)
 
 ||| Pass one raw path segment to a handler without percent-decoding it.
 export
 param : Routing e => (String -> Application e) -> Application e
-param f = do
-    request <- getRequest
-    route <- getRoute
-    let rest = strSubstr (strLength route) (strLength request.path) request.path
-    let parser = char '/' *> takeWhile1 (/= '/')
-    let Right (param, len) = parse parser rest
-    | _ => throw MkNoRoute
-    within route param (f param)
+param handler = do
+    previous <- getRoute
+    let path = (context Request).path
+    let Just ('/', rest) = strUncons (strSubstr (strLength previous) (strLength path) path)
+        | _ => throw MkNoRoute
+    let (part, _) = break (== '/') rest
+    when (part == "") (throw MkNoRoute)
+    within previous (previous ++ "/" ++ part) (handler part)
 
 ||| Require an exact path and method match.
 export
 method : Has [Context Request, State Route String] e =>
     Method -> Application e -> (Exception NoRoute e => Application e)
 method m api = do
-    request <- getRequest
-    route <- getRoute
-    let True = request.path == route || (route == "" && request.path == "/")
-    | _ => throw MkNoRoute
-    let True = request.method == m
-    | _ => throw (WrongMethod [m])
+    let request = context Request
+    matched <- getRoute
+    unless (request.path == matched || (matched == "" && request.path == "/")) (throw MkNoRoute)
+    unless (request.method == m) (throw (WrongMethod [m]))
     api
 
 ||| Match GET at the end of the path.
 export
 get : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
-get =
-    method Get
+get = method Get
 
 ||| Match POST at the end of the path.
 export
 post : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
-post =
-    method Post
+post = method Post
 
 ||| Match PUT at the end of the path.
 export
 put : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
-put =
-    method Put
+put = method Put
 
 ||| Match DELETE at the end of the path.
 export
 delete : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
-delete =
-    method Delete
+delete = method Delete
 
 invalid : String -> Response
 invalid msg = badRequest (JObject [("error", JString msg)])
@@ -169,7 +146,7 @@ acceptsJSON headers = case lookupHeader "Content-Type" headers of
 export
 jsonBody : Context Request e => (a : Type) -> FromJSON a => (a -> Application e) -> Application e
 jsonBody a handler = do
-    req <- getRequest
+    let req = context Request
     let True = acceptsJSON req.headers
         | False => pure unsupportedMediaType
     let Right value = the (Either DecodeError a) (decodeJSON req.body)
@@ -186,25 +163,21 @@ capture a handler = param $ \raw => case fromParam (decodeSegment raw) of
 ||| Pass the raw request body to a handler.
 export
 textBody : Context Request e => (String -> Application e) -> Application e
-textBody handler = do
-    req <- getRequest
-    handler req.body
+textBody handler = handler (context Request).body
 
 ||| Parse a required header or return 400.
 export
 requireHeader : (Context Request e, FromParam a) => String -> (a -> Application e) -> Application e
-requireHeader name handler = do
-    req <- getRequest
-    case lookupHeader name req.headers >>= fromParam of
+requireHeader name handler =
+    case lookupHeader name (context Request).headers >>= fromParam of
         Nothing => pure (invalid ("Missing or invalid header: " ++ name))
         Just value => handler value
 
 ||| Parse an optional query value, rejecting invalid or repeated values.
 export
 optionalQuery : (Context Request e, FromParam a) => String -> (Maybe a -> Application e) -> Application e
-optionalQuery name handler = do
-    req <- getRequest
-    case lookup name req.query of
+optionalQuery name handler =
+    case lookup name (context Request).query of
         Nothing => handler Nothing
         Just [raw] => case fromParam raw of
             Nothing => pure (invalid ("Invalid query parameter: " ++ name))

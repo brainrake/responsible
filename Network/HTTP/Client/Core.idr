@@ -38,10 +38,8 @@ fromTransport send = MkClient send "" []
 ||| Send requests to an in-memory handler without opening a socket.
 export
 local : (Request -> IO Response) -> Client
-local handle = fromTransport dispatch
-  where
-    dispatch : Method -> String -> Headers -> String -> IO (Either String Response)
-    dispatch m path hs body = Right <$> handle (requestFromTarget m path hs body)
+local handle = fromTransport $ \verb, target, hs, body =>
+    Right <$> handle (requestFromTarget verb target hs body)
 
 ||| Set a default header on a copy of the client.
 export
@@ -62,10 +60,7 @@ requestBody client verb path body = do
         | False => pure (Left (InvalidRequest "expected an encoded path starting with /"))
     let True = validHeader (show verb, "") && all allowed client.defaults
         | False => pure (Left (InvalidRequest "invalid method or reserved/invalid header"))
-    result <- client.transport verb target client.defaults body
-    pure $ case result of
-        Left msg => Left (TransportError msg)
-        Right r => Right r
+    mapFst TransportError <$> client.transport verb target client.defaults body
   where
     allowed : Header -> Bool
     allowed h = validHeader h && not (elem (toLower (fst h))
@@ -87,9 +82,7 @@ export
 expectJSON : FromJSON a => Response -> Either ClientError a
 expectJSON r =
     if r.code < 200 || r.code >= 300 then Left (UnexpectedStatus r)
-    else case decodeJSON r.body of
-        Left err => Left (InvalidJSON err)
-        Right x => Right x
+    else mapFst InvalidJSON (decodeJSON r.body)
 
 ||| Request JSON with GET and decode a successful response.
 export

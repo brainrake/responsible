@@ -24,7 +24,7 @@ record Binding (principal : Type) (e : List Error) where
 
 runHandler : Context Request e => Input xs -> Output a -> Function xs (App e a) -> List String -> Application e
 runHandler input out handler captures = do
-    req <- getRequest
+    let req = context Request
     let False = any hasBody input.parts && not (acceptsJSON req.headers)
         | True => pure unsupportedMediaType
     let Right (args, []) = input.read captures req
@@ -116,9 +116,7 @@ withDocs spec app = Network.HTTP.Route.concat
 ||| Run a local development server with Swagger UI and generated OpenAPI docs.
 export
 devServer : {default "127.0.0.1:8000" addr : NetworkAddress} -> {default "1.0" version : String} ->
-            String -> API ->
-            (forall e. Has [Context Request, State Route String, CanIO, Log] e => Application (NoRoute :: e)) ->
-            IO ()
+            String -> API -> ServerApp -> IO ()
 devServer {addr} {version} title endpoints app =
     let spec = openAPI title version endpoints in
     run $ listen addr (withDocs spec app)
