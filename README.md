@@ -6,4 +6,4 @@ One Idris 2 HTTP API description for typed handlers, clients, URLs and OpenAPI 3
 
 `nix build` builds, tests and generates docs on x86_64 Linux.
 
-Experimental: plain HTTP, one request at a time. Conduit authentication is for demos only.
+Experimental: plain HTTP. Chez runs handlers concurrently; synchronize shared state. Conduit authentication is for demos only.

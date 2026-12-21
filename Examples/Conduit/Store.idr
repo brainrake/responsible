@@ -1,6 +1,7 @@
 module Examples.Conduit.Store
 
 import Network.HTTP.Server
+import Network.HTTP.Transport
 import Examples.Conduit.API
 import Data.IORef
 import Data.List
@@ -38,24 +39,37 @@ record Database where
     articles : List ArticleRow
 
 export
-data Store = MkStore (IORef Database)
+data Store = MkStore (Maybe (IO (), IO ())) (IORef Database)
 
 ||| Create an empty, independent Conduit store.
 export
 newStore : IO Store
-newStore = MkStore <$> newIORef (MkDatabase 1 [] [])
+newStore = MkStore <$> newLock <*> newIORef (MkDatabase 1 [] [])
 
 public export
 0 ConduitEffects : List Error -> Type
 ConduitEffects = Has [Context Store, CanIO]
 
+-- Authentication, validation and ID allocation must see the same database as the write.
+export
+withStore : Has [ConduitEffects, Exception NoRoute] e => Application e -> Application e
+withStore app = do
+    let MkStore (Just (acquire, release)) _ = context Store
+        | MkStore Nothing _ => app
+    primIO acquire
+    response <- catch app $ \miss => do
+        primIO release
+        throw (the NoRoute miss)
+    primIO release
+    pure response
+
 export
 readDB : ConduitEffects e => App e Database
-readDB = let MkStore ref = context Store in primIO (readIORef ref)
+readDB = let MkStore _ ref = context Store in primIO (readIORef ref)
 
 export
 modifyDB : ConduitEffects e => (Database -> Database) -> App e ()
-modifyDB update = let MkStore ref = context Store in primIO (modifyIORef ref update)
+modifyDB update = let MkStore _ ref = context Store in primIO (modifyIORef ref update)
 
 viewer : Context (Maybe UserRow) e => Maybe UserRow
 viewer = context (Maybe UserRow)

@@ -224,7 +224,7 @@ deleteCommentsById slug id = do
 
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
+api = withStore $ header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
 
 main : IO ()
 main = do
