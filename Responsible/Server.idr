@@ -10,17 +10,10 @@ applyArgs f (x :: rest) = applyArgs (f x) rest
 
 ||| Every handler sees the optional principal; protected handlers also get the principal.
 public export
-0 Handler : Type -> List Error -> (op : Endpoint) -> {default op.args args : List Type} -> Type
-Handler principal e op {args} = if protected op
-    then (Has [Context (Maybe principal), Context principal] e => Function args (App e op.result))
-    else (Context (Maybe principal) e => Function args (App e op.result))
-
-||| Run a resource loader and supply its result to the nested handler.
-export
-resolve : App e a -> (Context a e => App e b) -> App e b
-resolve fetch k = do
-    row <- fetch
-    newContext row k
+0 Handler : Type -> List Error -> Endpoint -> Type
+Handler principal e op = if protected op
+    then (Has [Context (Maybe principal), Context principal] e => Function op.args (App e op.result))
+    else (Context (Maybe principal) e => Function op.args (App e op.result))
 
 ||| An endpoint paired with a handler of the required type.
 public export

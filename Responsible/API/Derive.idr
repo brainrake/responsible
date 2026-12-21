@@ -21,7 +21,6 @@ record Operation where
     args : List Type
     result : Type
     auth : Maybe AuthScheme
-    captures : List (Nat, Name)
     ref : TTImp
 
 Operations : Type
@@ -52,8 +51,7 @@ operations source = do
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
         -- Avoid normalizing every preceding route name for each generated type.
         pos <- quote i
-        let captures = [(idx, ident ("load" ++ pathName (take end op.input.parts))) | (idx, end) <- op.input.pathArgs]
-        pure (MkOperation key op.args op.result op.auth captures `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
+        pure (MkOperation key op.args op.result op.auth `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
   where
     routeLabel : Endpoint -> String
     routeLabel op = show op.verb ++ " " ++ pathTemplate op
@@ -120,65 +118,26 @@ export
 deriveClient : String -> Name -> Elab ()
 deriveClient label source = operations source >>= clientDecls label >>= declare
 
-checkLoaders : Operations -> List Name -> Elab (List (Name, String))
-checkLoaders ops names = do
-    let captures = [key | op <- ops, (_, key) <- op.captures]
-    let keys = map dropNS names
-    for names $ \name => do
-        let key = dropNS name
-        unless (elem key captures) $ fail ("Unused resource loader: " ++ show name)
-        when (length (filter (== key) keys) > 1) $ fail ("Duplicate resource loader: " ++ show key)
-        [(qualified, ty)] <- getType name
-            | [] => fail ("Unknown resource loader: " ++ show name)
-            | _ => fail ("Ambiguous resource loader: " ++ show name)
-        when (null !(getReferredFns qualified)) $ fail ("Missing definition for resource loader: " ++ show name)
-        Just row <- pure (result ty) | Nothing => fail ("Expected " ++ show name ++ " : key -> App e row")
-        pure (qualified, show row)
-  where
-    result : TTImp -> Maybe TTImp
-    result (IPi _ _ ExplicitArg _ _ (IApp _ fn row)) = do
-        view <- appView fn
-        if snd view.head == `{Control.App.App} then Just row else Nothing
-    result (IPi _ _ ExplicitArg _ _ _) = Nothing
-    result (IPi _ _ _ _ _ rest) = result rest
-    result _ = Nothing
-
--- Keep the wire signature, resolving keys in route order inside the auth scope.
-wrapHandler : Operation -> List (Nat, Name) -> TTImp -> TTImp
-wrapHandler spec [] handler = handler
-wrapHandler spec found handler =
-    let arg = \i => "wireArg" ++ show (the Nat i)
-        indices = [0 .. length spec.args `minus` 1]
-        names = map arg indices
-        plain = [var (arg i) | i <- indices, not (elem i (map fst found))]
-        loads = [IApp EmptyFC (IVar EmptyFC loader) (var (arg i)) | (i, loader) <- found]
-        body = foldr (\load, k => `(resolve ~(load) ~(k))) (app handler plain) loads in
-    foldr lambda1 body names
-
-bindingsFor : Operations -> List Name -> Elab TTImp
-bindingsFor ops loaders = do
-    registered <- checkLoaders ops loaders
+bindingsFor : Operations -> Elab TTImp
+bindingsFor ops = do
     bindings <- for ops $ \spec => do
         handler <- inCurrentNS (ident spec.key)
         -- A type claim without a definition still appears in getInfo.
         when (null !(getInfo handler)) $ fail ("Missing handler: " ++ spec.key)
         when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ spec.key)
-        let matches = [((i, fn), row) | (i, key) <- spec.captures, (fn, row) <- registered, dropNS fn == key]
-        let rows = map snd matches
-        unless (nub rows == rows) $ fail ("Duplicate resource context for " ++ spec.key)
-        let ref = wrapHandler spec (map fst matches) (IVar EmptyFC handler)
-        let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
+        let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx"))
+                        (Implicit EmptyFC False) (IVar EmptyFC handler)
         pure `(Bind ~(spec.ref) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
 
-||| Bind local handlers and loaders, requiring a verifier exactly when the API has protected routes.
+||| Bind local handlers by operation name, with a verifier for protected routes.
 export
-bindAPI : Name -> {default Nothing auth : Maybe Name} -> {default [] loaders : List Name} -> Elab (Application e)
-bindAPI source {auth} {loaders} = do
+bindAPI : Name -> {default Nothing auth : Maybe Name} -> Elab (Application e)
+bindAPI source {auth} = do
     ops <- operations source
     Nothing <- pure (find (\op => isJust op.auth && isNothing auth) ops)
         | Just op => fail ("Missing authentication verifier for " ++ op.key)
-    bindings <- bindingsFor ops loaders
+    bindings <- bindingsFor ops
     Just name <- pure auth | Nothing => check `(respond (servePublic ~(bindings)))
     let verify = IVar EmptyFC name
     Just scheme <- authScheme ops | Nothing => fail ("Unused authentication verifier: " ++ show name)

@@ -36,14 +36,20 @@ saveUser u fresh = do
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
-target : Context ProfileRow e => ProfileRow
-target = context ProfileRow
+require : Exception Response e => Maybe a -> App e a
+require = maybe (throw notFound) pure
 
-setFollowing : Has [ConduitEffects, Context UserRow, Context ProfileRow, Exception Response] e => Bool -> App e Profile
-setFollowing add = do
-    when (target.userId == me.uid) $ throw (invalid "Cannot follow yourself")
-    replaceUser ({ follows $= membership add target.userId } me)
-    pure ({ following := add } target.profile)
+findUser : Has [ConduitEffects, Exception Response] e => String -> App e UserRow
+findUser name = do
+    db <- readDB
+    require (byName db name)
+
+setFollowing : Has [Rendering, Context UserRow] e => Bool -> String -> App e Profile
+setFollowing add name = do
+    target <- findUser name
+    when (target.uid == me.uid) $ throw (invalid "Cannot follow yourself")
+    replaceUser ({ follows $= membership add target.uid } me)
+    pure ({ following := add } (toProfile target))
 
 validateDraft : Exception Response e => Draft -> App e Draft
 validateDraft draft = do
@@ -62,14 +68,20 @@ slugify aid title =
 checkOwner : (Context UserRow e, Exception Response e) => Nat -> App e ()
 checkOwner author = when (me.uid /= author) (throw forbidden)
 
-article : Context ArticleRow e => ArticleRow
-article = context ArticleRow
+findArticle : Has [ConduitEffects, Exception Response] e => String -> App e ArticleRow
+findArticle slug = do
+    db <- readDB
+    require (find ((== slug) . ArticleRow.slug) db.articles)
 
-comment : Context CommentRow e => CommentRow
-comment = context CommentRow
+findComment : Has [ConduitEffects, Exception Response] e => String -> Nat -> App e (ArticleRow, CommentRow)
+findComment slug id = do
+    article <- findArticle slug
+    comment <- require (find ((== id) . cid) article.comments)
+    pure (article, comment)
 
-setFavorite : Has [Rendering, Context UserRow, Context ArticleRow] e => Bool -> App e Article
-setFavorite add = do
+setFavorite : Has [Rendering, Context UserRow] e => Bool -> String -> App e Article
+setFavorite add slug = do
+    article <- findArticle slug
     let updated = { favorites $= membership add me.uid } article
     saveArticle updated
     toArticle updated
@@ -104,11 +116,10 @@ putUser (MkUserEdit name email password bio image) =
          } me)
         False
 
-getProfilesByUsername : Context ProfileRow e => App e Profile
-getProfilesByUsername = pure target.profile
+getProfilesByUsername : Rendering e => String -> App e Profile
+getProfilesByUsername name = toProfile <$> findUser name
 
-postFollow, deleteFollow :
-    Has [ConduitEffects, Context UserRow, Context ProfileRow, Exception Response] e => App e Profile
+postFollow, deleteFollow : Has [Rendering, Context UserRow] e => String -> App e Profile
 postFollow = setFollowing True
 deleteFollow = setFollowing False
 
@@ -140,11 +151,12 @@ publish draft = do
     insertArticle a
     toArticle a
 
-getArticlesBySlug : Has [Rendering, Context ArticleRow] e => App e Article
-getArticlesBySlug = toArticle article
+getArticlesBySlug : Rendering e => String -> App e Article
+getArticlesBySlug slug = findArticle slug >>= toArticle
 
-putArticlesBySlug : Has [Rendering, Context UserRow, Context ArticleRow] e => ArticleEdit -> App e Article
-putArticlesBySlug (MkArticleEdit title desc body tags) = do
+putArticlesBySlug : Has [Rendering, Context UserRow] e => String -> ArticleEdit -> App e Article
+putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
+    article <- findArticle slug
     checkOwner article.author
     content <- validateDraft
         ({ title := fromMaybe article.content.title title
@@ -161,24 +173,29 @@ putArticlesBySlug (MkArticleEdit title desc body tags) = do
     saveArticle updated
     toArticle updated
 
-deleteArticlesBySlug :
-    Has [ConduitEffects, Context UserRow, Context ArticleRow, Exception Response] e => App e ()
-deleteArticlesBySlug = do
+deleteArticlesBySlug : Has [ConduitEffects, Context UserRow, Exception Response] e => String -> App e ()
+deleteArticlesBySlug slug = do
+    article <- findArticle slug
     checkOwner article.author
     removeArticle article
 
-postFavorite, deleteFavorite : Has [Rendering, Context UserRow, Context ArticleRow] e => App e Article
+postFavorite, deleteFavorite : Has [Rendering, Context UserRow] e => String -> App e Article
 postFavorite = setFavorite True
 deleteFavorite = setFavorite False
 
-getComments : Has [Rendering, Context ArticleRow] e => App e (List Comment)
-getComments = traverse toComment article.comments
+getComments : Rendering e => String -> App e (List Comment)
+getComments slug = do
+    article <- findArticle slug
+    traverse toComment article.comments
 
-getCommentsById : Has [Rendering, Context CommentRow] e => App e Comment
-getCommentsById = toComment comment
+getCommentsById : Rendering e => String -> Nat -> App e Comment
+getCommentsById slug id = do
+    (_, comment) <- findComment slug id
+    toComment comment
 
-postComments : Has [Rendering, Context UserRow, Context ArticleRow] e => Message -> App e Comment
-postComments (MkMessage body) = do
+postComments : Has [Rendering, Context UserRow] e => String -> Message -> App e Comment
+postComments slug (MkMessage body) = do
+    article <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     id <- nextId <$> readDB
@@ -186,9 +203,9 @@ postComments (MkMessage body) = do
     insertComment article c
     toComment c
 
-putCommentsById :
-    Has [Rendering, Context UserRow, Context ArticleRow, Context CommentRow] e => Message -> App e Comment
-putCommentsById (MkMessage body) = do
+putCommentsById : Has [Rendering, Context UserRow] e => String -> Nat -> Message -> App e Comment
+putCommentsById slug id (MkMessage body) = do
+    (article, comment) <- findComment slug id
     checkOwner comment.author
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
@@ -199,18 +216,15 @@ putCommentsById (MkMessage body) = do
     saveArticle ({ comments $= map (\x => if x.cid == comment.cid then updated else x) } article)
     toComment updated
 
-deleteCommentsById :
-    Has [ConduitEffects, Context UserRow, Context ArticleRow, Context CommentRow, Exception Response] e => App e ()
-deleteCommentsById = do
+deleteCommentsById : Has [ConduitEffects, Context UserRow, Exception Response] e => String -> Nat -> App e ()
+deleteCommentsById slug id = do
+    (article, comment) <- findComment slug id
     checkOwner comment.author
-    saveArticle ({ comments $= filter ((/= comment.cid) . cid) } article)
+    saveArticle ({ comments $= filter ((/= id) . cid) } article)
 
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints}
-    { auth = Just `{authenticate}
-    , loaders = [ `{loadArticlesBySlug}, `{loadCommentsById}, `{loadProfilesByUsername} ]
-    }
+api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
 
 main : IO ()
 main = do
