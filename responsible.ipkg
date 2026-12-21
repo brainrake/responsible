@@ -32,7 +32,6 @@ modules =
     Responsible.Client,
     Responsible.OpenAPI,
     Responsible.Server,
-    Responsible.Test,
     Web.Param,
     Web.Query,
     Web.Query.Derive,

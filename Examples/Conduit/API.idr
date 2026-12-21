@@ -143,5 +143,3 @@ endpoints =
                         authenticated $ do
                             PUT Message comment
                             DELETE noContent
-
-%runElab deriveClient "Conduit" `{endpoints}

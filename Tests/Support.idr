@@ -1,4 +1,4 @@
-module Responsible.Test
+module Tests.Support
 
 import Network.HTTP.Route
 import Control.App.Log

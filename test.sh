@@ -5,7 +5,7 @@ rm -f build/exec/responsible-tests build/exec/responsible-tests-node build/exec/
 (
     ./build.sh chez -o responsible-tests Tests/Main.idr
     build/exec/responsible-tests
-    ./build.sh chez -o conduit-tests Tests/Conduit.idr
+    ./build.sh chez -o conduit-tests Examples/Conduit/Test.idr
 ) &
 native=$!
 (
@@ -19,4 +19,4 @@ status=0
 wait "$native" || status=$?
 wait "$js" || status=$?
 [ "$status" -eq 0 ] || exit "$status"
-node --test Tests/Node.js
+node --test Examples/Conduit/Test.js

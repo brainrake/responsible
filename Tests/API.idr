@@ -2,7 +2,7 @@ module Tests.API
 
 import Responsible
 import Responsible.API.Literals
-import Responsible.Test
+import Tests.Support
 import Examples.HelloAPI
 
 %language ElabReflection

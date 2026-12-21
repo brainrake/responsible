@@ -1,12 +1,12 @@
 module Tests.Main
 
 import Network.HTTP
-import Responsible.Test
 import Data.IORef
 import Language.JSON
 import Tests.API
+import Tests.Support
 import Examples.Basic
-import Tests.Conduit
+import Examples.Conduit.Test
 import Examples.Pokepeare
 
 failing "Can't find an implementation for IsJust"
