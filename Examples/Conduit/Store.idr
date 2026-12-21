@@ -9,7 +9,7 @@ import System.Clock
 public export
 record UserRow where
     constructor MkUserRow
-    uid : Nat
+    id : Nat
     user : User
     follows : List Nat
     accepts : String -> Bool
@@ -17,13 +17,13 @@ record UserRow where
 public export
 record CommentRow where
     constructor MkCommentRow
-    cid, author : Nat
+    id, authorId : Nat
     body, createdAt, updatedAt : String
 
 public export
 record ArticleRow where
     constructor MkArticleRow
-    aid, author : Nat
+    id, authorId : Nat
     slug : String
     content : Draft
     createdAt, updatedAt : String
@@ -100,7 +100,7 @@ insertUser u = modifyDB
 
 export
 replaceUser : ConduitEffects e => UserRow -> App e ()
-replaceUser u = modifyDB { users $= map (\old => if old.uid == u.uid then u else old) }
+replaceUser u = modifyDB { users $= map (\old => if old.id == u.id then u else old) }
 
 export
 insertArticle : ConduitEffects e => ArticleRow -> App e ()
@@ -110,7 +110,7 @@ insertArticle a = modifyDB
     }
 
 replaceArticle : ArticleRow -> Database -> Database
-replaceArticle updated = { articles $= map (\a => if a.aid == updated.aid then updated else a) }
+replaceArticle updated = { articles $= map (\a => if a.id == updated.id then updated else a) }
 
 export
 saveArticle : ConduitEffects e => ArticleRow -> App e ()
@@ -118,7 +118,7 @@ saveArticle = modifyDB . replaceArticle
 
 export
 removeArticle : ConduitEffects e => ArticleRow -> App e ()
-removeArticle a = modifyDB { articles $= filter ((/= a.aid) . ArticleRow.aid) }
+removeArticle a = modifyDB { articles $= filter ((/= a.id) . ArticleRow.id) }
 
 export
 insertComment : ConduitEffects e => ArticleRow -> CommentRow -> App e ()
@@ -130,30 +130,30 @@ byName db name = find (\u => u.user.username == name) db.users
 
 export
 toProfile : Context (Maybe UserRow) e => UserRow -> Profile
-toProfile u = MkProfile u.user.username u.user.bio u.user.image (maybe False (elem u.uid . follows) viewer)
+toProfile u = MkProfile u.user.username u.user.bio u.user.image (maybe False (elem u.id . follows) viewer)
 
 public export
 0 Rendering : List Error -> Type
 Rendering = Has [ConduitEffects, Context (Maybe UserRow), Exception Response]
 
 authorProfile : Rendering e => Nat -> App e Profile
-authorProfile uid = do
+authorProfile authorId = do
     db <- readDB
-    case find ((== uid) . UserRow.uid) db.users of
+    case find ((== authorId) . UserRow.id) db.users of
         Nothing => throw serverError
         Just u => pure (toProfile u)
 
 export
 toComment : Rendering e => CommentRow -> App e Comment
 toComment c = do
-    author <- authorProfile c.author
-    pure (MkComment c.cid c.body c.createdAt c.updatedAt author)
+    author <- authorProfile c.authorId
+    pure (MkComment c.id c.body c.createdAt c.updatedAt author)
 
 export
 toArticle : Rendering e => ArticleRow -> App e Article
 toArticle a = do
-    author <- authorProfile a.author
-    let favorited = maybe False (\u => elem u.uid a.favorites) viewer
+    author <- authorProfile a.authorId
+    let favorited = maybe False (\u => elem u.id a.favorites) viewer
     let MkDraft title desc body tags = a.content
     pure (MkArticle a.slug title desc body tags a.createdAt a.updatedAt
                     favorited (length a.favorites) author)

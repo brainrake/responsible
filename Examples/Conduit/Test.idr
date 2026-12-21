@@ -43,17 +43,25 @@ checkStringArray name schema = do
     check name (the String "array", the String "string")
           (!(value schema ["type"]), !(value schema ["items", "type"]))
 
+articleKeys : List String
+articleKeys = ["author", "body", "createdAt", "description", "favorited", "favoritesCount",
+               "slug", "tagList", "title", "updatedAt"]
+
 checkArticleWire : Client -> String -> IO Bool
 checkArticleWire client slug = do
     r <- success (request client Get ("/api/articles/" ++ urlEncode slug))
     let Right json = the (Either ClientError JSON) (expectJSON r) | Left err => die (show err)
     article <- the (IO JSON) (value json ["article"])
+    let JObject props = article | _ => die "Expected article to be an object"
+    let withoutTags = JObject (filter ((/= "tagList") . fst) props)
+    let Left (At "tagList" _) = fromJSON {a = Article} withoutTags
+        | _ => die "Article responses must require tagList even though drafts default it"
     profile <- the (IO JSON) (value article ["author"])
     let JObject fields = profile | _ => die "Expected article.author to be an object"
     let keys = sort (map fst fields)
-    check "wire: article wrapper and public author profile only"
-          (200, slug, the String "alice", False, ["bio", "following", "image", "username"])
-          (r.code, !(value article ["slug"]), !(value profile ["username"]),
+    check "wire: flat article and public author profile only"
+          (200, articleKeys, slug, the String "alice", False, ["bio", "following", "image", "username"])
+          (r.code, sort (map fst props), !(value article ["slug"]), !(value profile ["username"]),
            !(value profile ["following"]), keys)
 
 feedSummary : Article -> (String, String, Bool)
@@ -95,6 +103,8 @@ checkDocs client = do
                 !(value spec ["paths", "/api/articles/{slug}/comments/{id}", "put", "operationId"])
         , check "OpenAPI article author username" (the String "string")
                 !(value articleProps ["article", "properties", "author", "properties", "username", "type"])
+        , check "OpenAPI requires all flat article fields" articleKeys
+                (sort !(value articleProps ["article", "required"]))
         , checkStringArray "OpenAPI article tagList" !(value articleProps ["article", "properties", "tagList"])
         , checkStringArray "OpenAPI tags" !(value tagsProps ["tags"])
         , check "OpenAPI required draft fields" (the (List String) ["title", "description", "body"])
@@ -134,7 +144,7 @@ checkInputs client = do
 checkCreation : Client -> ConduitClient -> Article -> Comment -> IO ()
 checkCreation client guest article comment = do
     let slug = article.slug
-    let cid = comment.id
+    let commentId = comment.id
     runTests
         [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
         , check "creation uses one timestamp per item" (article.createdAt, comment.createdAt)
@@ -142,13 +152,13 @@ checkCreation client guest article comment = do
         , check "published article" ("Hello Idris", ["idris"], "alice")
                 (article.title, article.tagList, article.author.username)
         , checkArticleWire client slug
-        , do r <- success (guest.getCommentsById slug cid)
+        , do r <- success (guest.getCommentsById slug commentId)
              check "Conduit: create users, article and comment" ("Nice", "bob") (r.body, r.author.username)
         , do cs <- success (guest.getComments slug)
-             check "comments include the reader's comment" [(cid, "Nice", "bob")]
+             check "comments include the reader's comment" [(commentId, "Nice", "bob")]
                    (map (\c => (c.id, c.body, c.author.username)) cs)
         , checkError "authenticate before loading a missing article" 401 (guest.deleteArticlesBySlug "missing")
-        , checkError "missing article stops nested lookup" 404 (guest.getCommentsById "missing" cid)
+        , checkError "missing article stops nested lookup" 404 (guest.getCommentsById "missing" commentId)
         , do r <- success (request client Get "/api/articles/missing/comments/invalid")
              check "decode all keys before loading the article" 400 r.code
         ]
@@ -218,16 +228,16 @@ checkArticles guest author reader slug =
         ]
 
 checkComments : ConduitClient -> ConduitClient -> ConduitClient -> String -> Nat -> IO ()
-checkComments guest author reader slug cid =
+checkComments guest author reader slug commentId =
     runTests
         [ do other <- success (author.publish (MkDraft "Other" "Intro" "Body" []))
-             checkError "comment lookup is scoped to its article" 404 (guest.getCommentsById other.slug cid)
-        , checkError "comment belongs to its own author" 403 (author.deleteCommentsById slug cid)
-        , do let edit = reader.putCommentsById slug cid
+             checkError "comment lookup is scoped to its article" 404 (guest.getCommentsById other.slug commentId)
+        , checkError "comment belongs to its own author" 403 (author.deleteCommentsById slug commentId)
+        , do let edit = reader.putCommentsById slug commentId
              r <- success (edit (MkMessage "updated"))
-             check "edit typed comment ID" (cid, "updated") (r.id, r.body)
-        , do success (reader.deleteCommentsById slug cid)
-             checkError "delete comment" 404 (guest.getCommentsById slug cid)
+             check "edit typed comment ID" (commentId, "updated") (r.id, r.body)
+        , do success (reader.deleteCommentsById slug commentId)
+             checkError "delete comment" 404 (guest.getCommentsById slug commentId)
         , do cs <- success (guest.getComments slug)
              check "deleted comment leaves an empty list" 0 (length cs)
         ]
