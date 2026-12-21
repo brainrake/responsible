@@ -1,11 +1,22 @@
 #!/bin/sh
 set -eu
 rm -f build/exec/responsible-tests build/exec/responsible-tests-node build/exec/conduit-node build/exec/conduit-tests
-idris2 -p contrib -p network -o responsible-tests Tests/Main.idr
-build/exec/responsible-tests
-./build.sh node -o responsible-tests-node Tests/Main.idr
-node build/exec/responsible-tests-node
 
-./build.sh node -o conduit-node Examples/Conduit/Server.idr
-idris2 -p contrib -p network -o conduit-tests Tests/Conduit.idr
+(
+    ./build.sh chez -o responsible-tests Tests/Main.idr
+    build/exec/responsible-tests
+    ./build.sh chez -o conduit-tests Tests/Conduit.idr
+) &
+native=$!
+(
+    ./build.sh node -o responsible-tests-node Tests/Main.idr
+    node build/exec/responsible-tests-node
+    ./build.sh node -o conduit-node Examples/Conduit/Server.idr
+) &
+js=$!
+
+status=0
+wait "$native" || status=$?
+wait "$js" || status=$?
+[ "$status" -eq 0 ] || exit "$status"
 node --test Tests/Node.js

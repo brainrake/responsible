@@ -5,10 +5,12 @@ set -eu
 cg=$1
 shift
 root=$PWD
+build=$root/build
 if [ "$cg" = node ]; then
-    mkdir -p build/node/src
-    cd build/node/src
+    build=$build/node
+    mkdir -p "$build/src"
+    cd "$build/src"
     # Link the Node transport first, then fill in the shared modules.
     cp -Rsn "$root"/backends/node/* "$root"/[A-Z]*/ "$root"/*.idr .
 fi
-exec idris2 --cg "$cg" --build-dir "$root/build/$cg" --output-dir "$root/build/exec" -p contrib -p network "$@"
+exec idris2 --cg "$cg" --build-dir "$build" --output-dir "$root/build/exec" -p contrib -p network "$@"
