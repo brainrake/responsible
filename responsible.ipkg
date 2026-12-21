@@ -26,6 +26,7 @@ modules =
     Network.HTTP.Wire,
     Responsible,
     Responsible.API,
+    Responsible.API.Auth,
     Responsible.API.Derive,
     Responsible.API.Do,
     Responsible.API.Input,

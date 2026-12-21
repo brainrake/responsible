@@ -37,6 +37,20 @@ grouped entries = [(key, [v | (k, v) <- entries, k == key]) | key <- nub (map fs
 response : String -> List (String, JSON) -> (String, JSON)
 response code media = (code, JObject (("description", JString ("HTTP " ++ code)) :: content media))
 
+securityName : AuthScheme -> String
+securityName (Basic _) = "basicAuth"
+securityName Bearer = "bearerAuth"
+securityName (ApiKey name) = name
+
+securityScheme : AuthScheme -> JSON
+securityScheme (Basic _) = JObject [("type", JString "http"), ("scheme", JString "basic")]
+securityScheme Bearer = JObject [("type", JString "http"), ("scheme", JString "bearer")]
+securityScheme (ApiKey name) = JObject
+    [ ("type", JString "apiKey")
+    , ("in", JString "header")
+    , ("name", JString name)
+    ]
+
 operationDoc : Endpoint -> (String, JSON)
 operationDoc op =
     let parts = op.input.parts
@@ -44,7 +58,7 @@ operationDoc op =
         bodies = mapMaybe bodySchema parts
         replies = grouped [(show r.status, r.media) | r <- op.output.responses]
         errors : List String = ["400" | not (null params && null bodies)] ++
-                               ["401" | op.protected] ++ ["415" | not (null bodies)]
+                               ["401" | protected op] ++ ["415" | not (null bodies)]
         responses = [response code (catMaybes media) | (code, media) <- replies] ++
                     [response code [] | code <- errors, isNothing (lookup code replies)]
         fields =
@@ -56,8 +70,8 @@ operationDoc op =
                 (("required", JBoolean True) :: content [("application/json", schema)]))
             | schema <- bodies
             ] ++
-            [ ("security", JArray [JObject [("Authorization", JArray [])]])
-            | op.protected
+            [ ("security", JArray [JObject [(securityName scheme, JArray [])]])
+            | scheme <- toList op.auth
             ]
     in (toLower (show op.verb), JObject fields)
 
@@ -66,11 +80,7 @@ export
 openAPI : String -> String -> API -> JSON
 openAPI title version api =
     let paths = grouped [(pathTemplate op, operationDoc op) | op <- api]
-        auth = JObject
-            [ ("type", JString "apiKey")
-            , ("in", JString "header")
-            , ("name", JString "Authorization")
-            ]
+        schemes = nub (mapMaybe auth api)
     in JObject $
         [ ("openapi", JString "3.1.0")
         , ("info", JObject
@@ -80,6 +90,6 @@ openAPI title version api =
         , ("paths", JObject [(path, JObject methods) | (path, methods) <- paths])
         ] ++
         [ ("components", JObject
-            [ ("securitySchemes", JObject [("Authorization", auth)]) ])
-        | any protected api
+            [ ("securitySchemes", JObject [(securityName s, securityScheme s) | s <- schemes]) ])
+        | not (null schemes)
         ]

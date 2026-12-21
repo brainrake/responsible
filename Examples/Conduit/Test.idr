@@ -72,6 +72,8 @@ checkDocs client = do
         [ do r <- success (request client Get "/")
              check "welcome links to docs" (200, True) (r.code, isInfixOf #"href="/docs""# r.body)
         , check "Swagger UI" (200, Just "text/html; charset=utf-8") (docs.code, lookupHeader "Content-Type" docs.headers)
+        , check "Conduit uses an Authorization API key" (the String "apiKey")
+                !(value spec ["components", "securitySchemes", "Authorization", "type"])
         , check "Swagger uses a small integer example" (the (List Nat) [1])
                 !(value articleProps ["article", "properties", "favoritesCount", "examples"])
         , do [tag, _, _, limit, offset] <- the (IO (List JSON)) (value spec ["paths", "/api/articles", "get", "parameters"])
@@ -230,9 +232,6 @@ checkComments guest author reader slug cid =
              check "deleted comment leaves an empty list" 0 (length cs)
         ]
 
-asUser : String -> Client -> ConduitClient
-asUser token = connectConduit . withHeader ("Authorization", "Token " ++ token)
-
 exercise : Client -> IO ()
 exercise client = do
     checkDocs client
@@ -240,9 +239,9 @@ exercise client = do
     let guest = connectConduit client
     let aliceData = MkRegistration "alice" "a@example.test" "demo"
     alice <- success (guest.postUsers aliceData)
-    let author = asUser alice.token client
+    let Just author = connectConduitAs ("Token " ++ alice.token) client | Nothing => die "Invalid author token"
     bob <- success (guest.postUsers (MkRegistration "bob" "b@example.test" "demo"))
-    let reader = asUser bob.token client
+    let Just reader = connectConduitAs ("Token " ++ bob.token) client | Nothing => die "Invalid reader token"
     article <- success (author.publish (MkDraft "Hello Idris" "Intro" "First" ["idris", "idris"]))
     let slug = article.slug
     comment <- success (reader.postComments slug (MkMessage "Nice"))

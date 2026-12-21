@@ -20,7 +20,7 @@ record Operation where
     key : String
     args : List Type
     result : Type
-    protected : Bool
+    auth : Maybe AuthScheme
     captures : List (Nat, Name)
     ref : TTImp
 
@@ -53,7 +53,7 @@ operations source = do
         -- Avoid normalizing every preceding route name for each generated type.
         pos <- quote i
         let captures = [(idx, ident ("load" ++ pathName (take end op.input.parts))) | (idx, end) <- op.input.pathArgs]
-        pure (MkOperation key op.args op.result op.protected captures `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
+        pure (MkOperation key op.args op.result op.auth captures `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
   where
     routeLabel : Endpoint -> String
     routeLabel op = show op.verb ++ " " ++ pathTemplate op
@@ -83,6 +83,13 @@ signature args result = do
     types <- for args $ \a => quote a
     pure (foldr (\a, rest => `(~(a) -> ~(rest))) result types)
 
+-- One verifier and credential signature per generated API.
+authScheme : Operations -> Elab (Maybe TTImp)
+authScheme ops = case nub (mapMaybe (.auth) ops) of
+    [] => pure Nothing
+    [scheme] => Just <$> quote scheme
+    _ => fail "Expected one authentication scheme per API"
+
 clientDecls : String -> Operations -> Elab (List Decl)
 clientDecls label ops = do
     fields <- for ops $ \spec => do
@@ -95,10 +102,18 @@ clientDecls label ops = do
         ty = `(Client -> ~(IVar EmptyFC recordName))
         client = IVar EmptyFC (ident "transportClient")
         rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\op => `(call ~(client) ~(op.ref))) ops)
-    pure [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
-         , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
-         , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
-         ]
+    let decls = [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
+                , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
+                , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
+                ]
+    Just scheme <- authScheme ops | Nothing => pure decls
+    let login = ident ("connect" ++ label ++ "As")
+        loginTy = `(AuthFn ~(scheme) (Client -> Maybe ~(IVar EmptyFC recordName)))
+        loginBody = `(connectAs ~(scheme) ~(IVar EmptyFC fn))
+    pure $ decls ++
+        [ IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC login) loginTy)))
+        , IDef EmptyFC login [PatClause EmptyFC (IVar EmptyFC login) loginBody]
+        ]
 
 Loaders : Type
 Loaders = List (Nat, Name, TTImp)
@@ -135,14 +150,14 @@ handlerDecls user extra ops = for ops $ \spec => do
     found <- loaders spec
     let rows = [row | (_, _, row) <- found]
     unless (nub (map show rows) == map show rows) $ fail ("Duplicate resource context for " ++ n)
-    let contexts : List TTImp = `(Maybe ~(user)) :: (if spec.protected then user :: rows else rows)
+    let contexts : List TTImp = `(Maybe ~(user)) :: (if (isJust spec.auth) then user :: rows else rows)
     let effects = foldr (\row, rest => `(Context ~(row) :: ~(rest))) extra contexts
     result <- quote spec.result
     fn <- signature (map snd (handlerArgs spec found)) `(App e ~(result))
     let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(effects)) e => ~(fn))
     pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
 
-||| Validate an API and generate a flat client record and connector.
+||| Generate a flat client with `connect<Name>` and, for protected APIs, `connect<Name>As`.
 export
 deriveClient : String -> Name -> Elab ()
 deriveClient label source = operations source >>= clientDecls label >>= declare
@@ -157,7 +172,7 @@ publicOperations : Name -> Elab Operations
 publicOperations source = do
     ops <- operations source
     for_ ops $ \spec =>
-        when spec.protected $ fail ("Protected operation in public API: " ++ spec.key)
+        when (isJust spec.auth) $ fail ("Protected operation in public API: " ++ spec.key)
     pure ops
 
 ||| The API and handler requirements shared by declaration and binding.

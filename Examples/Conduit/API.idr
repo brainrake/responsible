@@ -103,7 +103,8 @@ record Pagination where
 public export
 endpoints : API
 endpoints =
-    let user = wrapped User "user"
+    let token = ApiKey "Authorization"
+        user = wrapped User "user"
         profile = wrapped Profile "profile"
         article = wrapped Article "article"
         comment = wrapped Comment "comment"
@@ -113,23 +114,23 @@ endpoints =
         "users" </> do
             POST Registration user
             "login" </> POST {status = 200} Login user
-        authenticated $ "user" </> do
+        authenticated token $ "user" </> do
             GET user
             PUT UserEdit user
         "profiles" </> str "username" </> do
             GET profile
-            authenticated $ "follow" </> do
+            authenticated token $ "follow" </> do
                 POST () profile
                 DELETE profile
         "tags" </> GET (wrapped (List String) "tags")
         "articles" </> do
             query Filters </> GET page
-            authenticated $ do
+            authenticated token $ do
                 POST {name = "publish"} Draft article
                 "feed" </> query Pagination </> GET page
             str "slug" </> do
                 GET article
-                authenticated $ do
+                authenticated token $ do
                     PUT ArticleEdit article
                     DELETE noContent
                     "favorite" </> do
@@ -137,9 +138,9 @@ endpoints =
                         DELETE article
                 "comments" </> do
                     GET (wrapped (List Comment) "comments")
-                    authenticated $ POST Message comment
+                    authenticated token $ POST Message comment
                     nat "id" </> do
                         GET comment
-                        authenticated $ do
+                        authenticated token $ do
                             PUT Message comment
                             DELETE noContent

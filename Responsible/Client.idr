@@ -3,6 +3,16 @@ module Responsible.Client
 import public Responsible.API
 import public Network.HTTP.Client
 
+||| Configure a generated client with credentials of the declared scheme.
+export
+connectAs : (scheme : AuthScheme) -> (Client -> a) -> AuthFn scheme (Client -> Maybe a)
+connectAs (Basic realm) connect = \user, password, client =>
+    map (\h => connect (withHeader h client)) (authHeader (Basic realm) user password)
+connectAs Bearer connect = \token, client =>
+    map (\h => connect (withHeader h client)) (authHeader Bearer token)
+connectAs (ApiKey name) connect = \key, client =>
+    map (\h => connect (withHeader h client)) (authHeader (ApiKey name) key)
+
 ||| The client call type determined by an endpoint.
 public export
 Call : Endpoint -> Type

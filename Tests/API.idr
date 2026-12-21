@@ -46,7 +46,7 @@ spec = "notes" </>
     , "viewer" </> GET (json (Maybe String))
     , "history" </> str "owner" </> nat "id" </> str "rev" </> GET text
     , nat "id" </> GET (optional (json String))
-    , authenticated [POST {name = "writeNote", status = 202} String (json String)]
+    , authenticated (Basic "notes") $ POST {name = "writeNote", status = 202} String (json String)
     ]
 
 %runElab deriveClient "Hello" `{Examples.HelloAPI.endpoints}
@@ -114,6 +114,18 @@ namespace Server
     runAPI : Routing e => Maybe String -> Application e
     runAPI viewer = respond (serve viewer (%runElab bindAPI `{spec}))
 
+public export
+tokenAPI : API
+tokenAPI = authenticated Bearer $ "me" </> GET text
+
+%runElab deriveClient "Token" `{tokenAPI}
+
+mixed : API
+mixed = spec ++ tokenAPI
+
+failing "Expected one authentication scheme per API"
+    %runElab deriveClient "Mixed" `{Tests.API.mixed}
+
 failing "Can't find an implementation for Context"
     leak : Has [Context Request, Exception Response] e => Handler Principal e (named Tests.API.spec "getSearch")
     leak (Find term) = pure (context Principal ++ term)
@@ -158,12 +170,18 @@ failing "Protected operation in public API: writeNote"
 failing "Protected operation in public API: writeNote"
     %runElab exportAPI "notesAPI" publicNotes
 
+doc : JSON -> List String -> Maybe JSON
+doc json [] = Just json
+doc json (key :: rest) = either (const Nothing) (\child => doc child rest) (field key json)
+
 export
 apiTests : IO ()
 apiTests = do
     let client = local (\req => perform req (runAPI (Just "alice")))
     let notes = connectNotes client
     let guest = connectNotes (local (\req => perform req (runAPI Nothing)))
+    let schema = openAPI "Notes" "1" spec
+    let bearer = openAPI "Token" "1" tokenAPI
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
     runTests
         [ check "route blocks preserve order" (the (List String) ["getHello", "postHere", "getHelloByName"])
@@ -210,6 +228,14 @@ apiTests = do
              check "public handler sees signed-in principal" (Just "alice") user
         , do Right user <- guest.getViewer | Left err => check "guest" "success" (show err)
              check "public handler sees anonymous request" Nothing user
+        , check "Basic OpenAPI scheme" (Just (JObject [("type", JString "http"), ("scheme", JString "basic")]))
+                (doc schema ["components", "securitySchemes", "basicAuth"])
+        , check "Basic OpenAPI requirement" (Just (JArray [JObject [("basicAuth", JArray [])]]))
+                (doc schema ["paths", "/notes", "post", "security"])
+        , check "OpenAPI leaves public routes anonymous" Nothing
+                (doc schema ["paths", "/notes/viewer", "get", "security"])
+        , check "Bearer OpenAPI scheme" (Just (JString "bearer"))
+                (doc bearer ["components", "securitySchemes", "bearerAuth", "scheme"])
         , do Right r <- raw client (named spec "writeNote") "hello" | Left err => check "status" "success" (show err)
              check "server uses the POST override" 202 r.code
         , do Right text <- notes.writeNote "hello" | Left err => check "write" "success" (show err)
