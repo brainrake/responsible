@@ -1,9 +1,8 @@
-module Network.HTTP.Client
+module Network.HTTP.Client.Core
 
 import public Network.HTTP.Types
 import public Network.Address
 import public Data.JSON
-import Network.HTTP.Wire
 import Data.String
 
 ||| A request, transport, status or JSON decoding failure.
@@ -31,15 +30,15 @@ record Client where
     basePath : String
     defaults : Headers
 
-||| Connect over plain HTTP to an IPv4 address and port.
+||| Build a client from a request transport.
 export
-http : NetworkAddress -> Client
-http address = MkClient (exchange address) "" []
+fromTransport : (Method -> String -> Headers -> String -> IO (Either String Response)) -> Client
+fromTransport send = MkClient send "" []
 
 ||| Send requests to an in-memory handler without opening a socket.
 export
 local : (Request -> IO Response) -> Client
-local handle = MkClient dispatch "" []
+local handle = fromTransport dispatch
   where
     dispatch : Method -> String -> Headers -> String -> IO (Either String Response)
     dispatch m path hs body = Right <$> handle (requestFromTarget m path hs body)

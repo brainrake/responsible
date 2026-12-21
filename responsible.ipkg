@@ -1,5 +1,6 @@
 package responsible
 version = 1.0.0
+sourcedir = "build/src"
 executable = hello
 main = Examples.Hello
 modules =
@@ -14,12 +15,15 @@ modules =
     Network.HTTP,
     Network.HTTP.BasicAuth,
     Network.HTTP.Client,
+    Network.HTTP.Client.Core,
     Network.HTTP.Header,
     Network.HTTP.Method,
     Network.HTTP.Middleware,
+    Network.HTTP.Native,
     Network.HTTP.Request,
     Network.HTTP.Response,
     Network.HTTP.Route,
+    Network.HTTP.Runtime,
     Network.HTTP.Server,
     Network.HTTP.Transport,
     Network.HTTP.Types,

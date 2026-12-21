@@ -7,6 +7,7 @@
         src = self;
         ipkgName = "responsible";
         idrisLibraries = [ ];
+        preBuild = "./build.sh --prepare";
         doCheck = true;
         nativeCheckInputs = [ pkgs.nodejs ];
         checkPhase = "./test.sh";

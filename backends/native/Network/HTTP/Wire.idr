@@ -5,21 +5,12 @@ import Data.List
 import Data.Maybe
 import Data.String
 import Data.String.Parser
+import Network.HTTP.Runtime
 import Network.HTTP.Types
 import Network.Address
-import Network.FFI
 
 maxHeader : Int
 maxHeader = 65536
-
-||| Maximum request body size in bytes across HTTP transports.
-export
-maxBody : Int
-maxBody = 8388608
-
--- Idris 0.8's Network.FFI adds a flags argument absent from idris_net.h.
-%foreign "C:idrnet_send_bytes, libidris2_support, idris_net.h"
-prim__sendBytes : Int -> Buffer -> Int -> PrimIO Int
 
 ||| Write all UTF-8 bytes, retrying even if a partial write splits a character.
 export
@@ -33,7 +24,7 @@ sendAll sock text = do
   where
     write : Buffer -> Int -> IO (Either String ())
     write buf size = do
-        n <- primIO $ prim__sendBytes sock.descriptor buf size
+        n <- sendBytes sock buf size
         if n == size then pure (Right ())
           else if n <= 0 then pure (Left "Socket write failed")
           else do
@@ -44,14 +35,6 @@ sendAll sock text = do
 
 fieldChar : Char -> Bool
 fieldChar c = c == '\t' || (c >= ' ' && ord c /= 127)
-
-||| Check HTTP header name and value characters.
-export
-validHeader : Header -> Bool
-validHeader (k, v) = k /= "" && all token (unpack k) && all fieldChar (unpack v)
-  where
-    token : Char -> Bool
-    token c = ord c < 128 && (isAlphaNum c || elem c (unpack "!#$%&'*+-.^_`|~"))
 
 contentLength : Headers -> Either String (Maybe Int)
 contentLength hs = do
@@ -150,7 +133,7 @@ receive sock frame = do
     headersLoop chunk buf 0
   where
     readChunk : Buffer -> Int -> IO Int
-    readChunk chunk limit = primIO $ prim__idrnet_recv_bytes sock.descriptor chunk (min 8192 limit) 0
+    readChunk chunk limit = recvBytes sock chunk (min 8192 limit)
 
     bodyLoop : Buffer -> Buffer -> Int -> Int -> Frame a -> IO (Either String a)
     bodyLoop chunk buf start used (len, build) = do

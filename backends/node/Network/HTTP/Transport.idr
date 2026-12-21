@@ -2,7 +2,6 @@ module Network.HTTP.Transport
 
 import Network.Address
 import Network.HTTP.Types
-import Network.HTTP.Wire
 
 %foreign """
     node:lambda:(host, port, limit, handle) => {

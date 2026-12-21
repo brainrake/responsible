@@ -242,6 +242,7 @@ checkComments guest author reader slug commentId =
              check "deleted comment leaves an empty list" 0 (length cs)
         ]
 
+export
 exercise : Client -> IO ()
 exercise client = do
     checkDocs client
@@ -291,11 +292,3 @@ conduitTests = do
         ]
     store <- newStore
     exercise (local (\req => perform req (withDocs spec (newContext store Examples.Conduit.Server.api))))
-
--- Opt in to running the same workflow against a fresh local demo server.
-main : IO ()
-main = do
-    [_, port] <- getArgs | _ => die "Usage: conduit-tests PORT"
-    let Just n = the (Maybe Int) (fromParam port) | Nothing => die "Invalid port"
-    unless (n > 0 && n <= 65535) (die "Invalid port")
-    exercise (http (IPv4Addr 127 0 0 1, n))

@@ -2,7 +2,6 @@ module Responsible.API.Auth
 
 import Network.HTTP.BasicAuth
 import Network.HTTP.Middleware
-import Network.HTTP.Wire
 import Data.String
 
 ||| Basic with a realm, Bearer, or an API key in a named header.

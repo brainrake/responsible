@@ -16,6 +16,17 @@ Headers : Type
 Headers =
     List Header
 
+||| Check HTTP header name and value characters.
+export
+validHeader : Header -> Bool
+validHeader (k, v) = k /= "" && all token (unpack k) && all fieldChar (unpack v)
+  where
+    token : Char -> Bool
+    token c = ord c < 128 && (isAlphaNum c || elem c (unpack "!#$%&'*+-.^_`|~"))
+
+    fieldChar : Char -> Bool
+    fieldChar c = c == '\t' || (c >= ' ' && ord c /= 127)
+
 ||| Serialize headers with CRLF line endings.
 export
 encodeHeaders : Headers -> String
