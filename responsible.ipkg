@@ -12,6 +12,7 @@ modules =
     Language.Reflection.Record,
     Network.Address,
     Network.HTTP,
+    Network.HTTP.BasicAuth,
     Network.HTTP.Client,
     Network.HTTP.Header,
     Network.HTTP.Method,

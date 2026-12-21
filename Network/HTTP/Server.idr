@@ -1,5 +1,6 @@
 module Network.HTTP.Server
 
+import public Network.HTTP.BasicAuth
 import public Network.HTTP.Route
 import public Network.Address
 import public Control.App.Log

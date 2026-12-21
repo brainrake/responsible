@@ -4,6 +4,7 @@ import Network.HTTP
 import Data.IORef
 import Language.JSON
 import Tests.API
+import Tests.BasicAuth
 import Tests.Support
 import Examples.Basic
 import Examples.Conduit.Test
@@ -164,6 +165,7 @@ main = do
                     withLogger (\msg => modifyIORef messages (++ [msg])) logged
              check "scoped logger survives an error layer" (200, ["status", "200"]) (r.code, !(readIORef messages))
         ]
+    basicAuthTests
     apiTests
     conduitTests
   where

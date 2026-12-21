@@ -44,6 +44,24 @@ lookupHeader : String -> Headers -> Maybe String
 lookupHeader key headers =
     map snd (find (\(name, _) => toLower name == toLower key) headers)
 
+||| Read a nonempty credential header, rejecting duplicate fields.
+export
+credentialHeader : String -> Headers -> Maybe String
+credentialHeader key hs = do
+    let [raw] = [v | (k, v) <- hs, toLower k == toLower key] | _ => Nothing
+    let value = trim raw
+    guard (value /= "")
+    pure value
+
+||| Read the credentials of a case-insensitive HTTP authorization scheme.
+export
+authorization : String -> Headers -> Maybe String
+authorization scheme hs = do
+    raw <- credentialHeader "Authorization" hs
+    let (name, ' ' :: token) = break (== ' ') (unpack raw) | _ => Nothing
+    guard (toLower (pack name) == toLower scheme)
+    pure (pack (dropWhile (== ' ') token))
+
 ||| Replace all case-insensitive matches with one header.
 export
 setHeader : Header -> Headers -> Headers
