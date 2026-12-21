@@ -49,6 +49,7 @@ spec = "notes" </>
     , authenticated [POST {name = "writeNote", status = 202} String (json String)]
     ]
 
+%runElab deriveClient "Hello" `{Examples.HelloAPI.endpoints}
 %runElab deriveClient "Notes" `{spec}
 
 Principal : Type
@@ -88,19 +89,22 @@ namespace Server
     loadHistoryByOwnerById : Nat -> App e Note
     loadHistoryByOwnerById = pure . MkNote
 
-    %runElab declareHandlers `{spec} `{Principal} `{NoEffects}
-
+    getSearch : Has [Context Request, Exception Response] e => Search -> App e String
     getSearch (Find "") = throw (badRequest (context Request).path)
     getSearch (Find term) = pure term
 
+    getViewer : Context (Maybe Principal) e => App e (Maybe Principal)
     getViewer = pure (context (Maybe Principal))
 
+    getHistoryByOwnerByIdByRev : Context Note e => String -> String -> App e String
     getHistoryByOwnerByIdByRev owner rev = do
         let MkNote n = context Note
         pure (owner ++ ":" ++ show n ++ ":" ++ rev)
 
+    getNotesById : Nat -> App e (Maybe String)
     getNotesById n = pure (if n == 1 then Just "first" else Nothing)
 
+    writeNote : Has [Context Principal, Context (Maybe Principal), Exception Response] e => String -> App e String
     writeNote text = do
         let user = context Principal
         unless (context (Maybe Principal) == Just user) $ throw serverError

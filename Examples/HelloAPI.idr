@@ -16,10 +16,11 @@ endpoints = "hello" </> do
 server : ServerSpec
 server = Public "Hello" `{endpoints}
 
-%runElab declareAPI server
-
+getHello, postHere : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 postHere = getHello
+
+getHelloByName : String -> App e String
 getHelloByName name = pure ("Hello, " ++ name ++ "!")
 
 %runElab exportAPI "api" server

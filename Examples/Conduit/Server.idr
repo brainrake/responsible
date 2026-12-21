@@ -77,23 +77,26 @@ setFavorite add = do
 server : ServerSpec
 server = Server `{endpoints} `{UserRow} `{ConduitEffects}
 
-%runElab declareAPI server
-
+getHello : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 
+postUsers : Has [ConduitEffects, Exception Response] e => Registration -> App e User
 postUsers (MkRegistration name email password) = do
     id <- nextId <$> readDB
     let user = MkUser (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
     saveUser (MkUserRow id user [] (== password)) True
 
+postLogin : Has [ConduitEffects, Exception Response] e => Login -> App e User
 postLogin (MkLogin email password) = do
     db <- readDB
     case find (\u => u.user.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
         Just u => pure u.user
 
+getUser : Context UserRow e => App e User
 getUser = pure me.user
 
+putUser : Has [ConduitEffects, Context UserRow, Exception Response] e => UserEdit -> App e User
 putUser (MkUserEdit name email password bio image) =
     saveUser
         ({ user->username := trim (fromMaybe me.user.username name)
@@ -104,15 +107,20 @@ putUser (MkUserEdit name email password bio image) =
          } me)
         False
 
+getProfilesByUsername : Context ProfileRow e => App e Profile
 getProfilesByUsername = pure target.profile
 
+postFollow, deleteFollow :
+    Has [ConduitEffects, Context UserRow, Context ProfileRow, Exception Response] e => App e Profile
 postFollow = setFollowing True
 deleteFollow = setFollowing False
 
+getTags : ConduitEffects e => App e (List String)
 getTags = do
     db <- readDB
     pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
+getArticles : Rendering e => Filters -> App e ArticlePage
 getArticles (MkFilters tag author fan limit offset) = do
     db <- readDB
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
@@ -121,10 +129,12 @@ getArticles (MkFilters tag author fan limit offset) = do
                          db.articles
     page limit offset matches
 
+getFeed : Has [Rendering, Context UserRow] e => Pagination -> App e ArticlePage
 getFeed (MkPagination limit offset) = do
     db <- readDB
     page limit offset (filter (\a => elem a.author me.follows) db.articles)
 
+publish : Has [Rendering, Context UserRow] e => Draft -> App e Article
 publish draft = do
     content <- validateDraft draft
     time <- now
@@ -133,8 +143,10 @@ publish draft = do
     insertArticle a
     toArticle a
 
+getArticlesBySlug : Has [Rendering, Context ArticleRow] e => App e Article
 getArticlesBySlug = toArticle article
 
+putArticlesBySlug : Has [Rendering, Context UserRow, Context ArticleRow] e => ArticleEdit -> App e Article
 putArticlesBySlug (MkArticleEdit title desc body tags) = do
     checkOwner article.author
     content <- validateDraft
@@ -152,17 +164,23 @@ putArticlesBySlug (MkArticleEdit title desc body tags) = do
     saveArticle updated
     toArticle updated
 
+deleteArticlesBySlug :
+    Has [ConduitEffects, Context UserRow, Context ArticleRow, Exception Response] e => App e ()
 deleteArticlesBySlug = do
     checkOwner article.author
     removeArticle article
 
+postFavorite, deleteFavorite : Has [Rendering, Context UserRow, Context ArticleRow] e => App e Article
 postFavorite = setFavorite True
 deleteFavorite = setFavorite False
 
+getComments : Has [Rendering, Context ArticleRow] e => App e (List Comment)
 getComments = traverse toComment article.comments
 
+getCommentsById : Has [Rendering, Context CommentRow] e => App e Comment
 getCommentsById = toComment comment
 
+postComments : Has [Rendering, Context UserRow, Context ArticleRow] e => Message -> App e Comment
 postComments (MkMessage body) = do
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
@@ -171,6 +189,8 @@ postComments (MkMessage body) = do
     insertComment article c
     toComment c
 
+putCommentsById :
+    Has [Rendering, Context UserRow, Context ArticleRow, Context CommentRow] e => Message -> App e Comment
 putCommentsById (MkMessage body) = do
     checkOwner comment.author
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
@@ -182,6 +202,8 @@ putCommentsById (MkMessage body) = do
     saveArticle ({ comments $= map (\x => if x.cid == comment.cid then updated else x) } article)
     toComment updated
 
+deleteCommentsById :
+    Has [ConduitEffects, Context UserRow, Context ArticleRow, Context CommentRow, Exception Response] e => App e ()
 deleteCommentsById = do
     checkOwner comment.author
     saveArticle ({ comments $= filter ((/= comment.cid) . cid) } article)
