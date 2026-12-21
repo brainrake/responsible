@@ -18,8 +18,10 @@ public export
 Call : Endpoint -> Type
 Call op = Function op.args (Result op.result)
 
-send : Client -> (op : Endpoint) -> HList op.args -> Result Response
-send client op args = do
+||| Send an endpoint's decoded arguments without currying or decoding the response.
+export
+rawArgs : Client -> (op : Endpoint) -> HList op.args -> Result Response
+rawArgs client op args = do
     let parts = op.input.write args
     let target = renderURL parts
     let configured = foldr withHeader client parts.headers
@@ -30,13 +32,13 @@ send client op args = do
 ||| Send a typed request without decoding the response.
 export
 raw : Client -> (op : Endpoint) -> Function op.args (Result Response)
-raw client op = curryArgs op.args (send client op)
+raw client op = curryArgs op.args (rawArgs client op)
 
 ||| Invoke an endpoint and decode one of its declared responses.
 export
 call : Client -> (op : Endpoint) -> Call op
 call client op = curryArgs {b = Result op.result} op.args $ \args => do
-    Right response <- send client op args | Left err => pure (Left err)
+    Right response <- rawArgs client op args | Left err => pure (Left err)
     let True = accepts op.output response.code
         | False => pure (Left (UnexpectedStatus response))
     pure $ case op.output.decode response of

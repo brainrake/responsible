@@ -1,11 +1,13 @@
 #!/bin/sh
 set -eu
-rm -f build/exec/responsible-tests build/exec/responsible-tests-node build/exec/conduit-node build/exec/conduit-tests
+rm -f build/exec/responsible-tests build/exec/responsible-tests-node \
+      build/exec/conduit-node build/exec/conduit-tests build/exec/conduit-cli
 
 (
     ./build.sh chez -o responsible-tests Tests/Main.idr
     build/exec/responsible-tests
     ./build.sh chez -o conduit-tests Examples/Conduit/Test.idr
+    ./build.sh chez -o conduit-cli Examples/Conduit/CLI.idr
 ) &
 native=$!
 (

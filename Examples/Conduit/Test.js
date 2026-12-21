@@ -33,10 +33,44 @@ test("Node server", { timeout: 30000 }, async (t) => {
   });
   assert.equal(response.status, 201);
   const body = await response.text();
-  assert.equal(JSON.parse(body).user.username, "café");
+  const { user } = JSON.parse(body);
+  assert.equal(user.username, "café");
   assert.equal(
     Number(response.headers.get("content-length")),
     Buffer.byteLength(body),
+  );
+
+  const cli = (args, input) =>
+    execFileSync("build/exec/conduit-cli", args, {
+      env: {
+        ...process.env,
+        CONDUIT_ADDR: url.host,
+        CONDUIT_TOKEN: user.token,
+      },
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: "pipe",
+      input,
+    });
+  const draft = {
+    title: "CLI",
+    description: "Test",
+    body: "Hello",
+    tagList: ["a+b"],
+  };
+  const { article } = JSON.parse(
+    cli(["publish", "-"], JSON.stringify({ article: draft })),
+  );
+  assert.equal(article.author.username, user.username);
+  assert.deepEqual(
+    JSON.parse(cli(["getArticles", "tag=a+b", "limit=1"])).articles,
+    [article],
+  );
+  assert.equal(cli(["deleteArticlesBySlug", article.slug]), "");
+  assert.throws(() => cli(["getArticlesBySlug", article.slug]), /HTTP 404/);
+  assert.throws(
+    () => cli(["getCommentsById", article.slug, "bad"]),
+    /Invalid path parameter: id/,
   );
 
   const post = (body) => fetch(url, { method: "POST", body });

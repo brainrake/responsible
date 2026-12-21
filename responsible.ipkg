@@ -32,6 +32,7 @@ modules =
     Responsible.API.Input,
     Responsible.API.Literals,
     Responsible.API.Output,
+    Responsible.CLI,
     Responsible.Client,
     Responsible.OpenAPI,
     Responsible.Server,

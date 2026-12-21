@@ -2,6 +2,7 @@ module Tests.API
 
 import Responsible
 import Responsible.API.Literals
+import Responsible.CLI
 import Tests.Support
 import System
 import Examples.HelloAPI
@@ -180,6 +181,11 @@ failing "Can't find an implementation for Context"
     leak : Has [Context Request, Exception Response] e => Handler Principal e (named Tests.API.spec "getSearch")
     leak (Find term) = pure (context Principal ++ term)
 
+cliSpec : API
+cliSpec = imap {ys = [(String, Nat)]} (\[s, n] => [(s, n)]) (\[(s, n)] => [s, n]) commentPath </>
+          header String "X-Reader" </> queryParam Nat "page" </> queryOpt String "tag" </>
+          POST {name = "reply"} String text
+
 sample : API
 sample = "sample" </> nat "id" </> GET text
 
@@ -264,6 +270,7 @@ apiTests = do
     let schema = openAPI "Notes" "1" spec
     let bearer = openAPI "Token" "1" tokenAPI
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
+    let parseReply = parseArgs (named cliSpec "reply")
     runTests
         [ check "route blocks preserve order" (the (List String) ["getHello", "postHere", "getHelloByName"])
                 (map operationName Examples.HelloAPI.endpoints)
@@ -277,6 +284,14 @@ apiTests = do
                 (url (named replies "getCommentsByIdByReply") "hello" 42 7)
         , do let parts = (header String "X-Reader" </> queryParam Nat "page").write ["alice", 2]
              check "header and query inputs" ([("X-Reader", "alice")], "/?page=2") (parts.headers, renderURL parts)
+        , check "CLI usage follows argument order" "reply <slug> <id> <JSON|-> X-Reader=... page=... [tag=...]"
+                (usage (named cliSpec "reply"))
+        , check "CLI decodes grouped captures, JSON, headers and query" (Right ([("a+b", 2), "bob", 3, Just "x=y", "hi"]))
+                (parseReply ["a+b", "2", "\"hi\"", "tag=x=y", "page=3", "x-reader=bob"])
+        , check "CLI rejects undeclared options" (Left "Unknown argument: typo")
+                (parseReply ["a", "2", "\"hi\"", "typo=3"])
+        , check "CLI rejects repeated headers" (Left "Repeated header: X-Reader")
+                (parseReply ["a", "2", "\"hi\"", "page=3", "X-Reader=bob", "x-reader=ann"])
         , check "inferred captures render by type" ["hello world", "comments", "42"]
                 (commentPath.write ["hello world", 42]).segments
         , check "inferred captures parse by type" (Right (["hello world", 42], []))
