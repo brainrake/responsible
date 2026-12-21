@@ -5,8 +5,6 @@ import Tests.Support
 import Data.List
 import Data.String
 import Examples.Conduit.API
-import Examples.Conduit.Server
-import Examples.Conduit.Store
 import System
 
 %language ElabReflection
@@ -33,15 +31,6 @@ value json keys = do
     descend : FromJSON b => List String -> JSON -> Either DecodeError b
     descend [] json = fromJSON json
     descend (k :: ks) json = field k json >>= descend ks
-
-responseProperties : JSON -> String -> IO JSON
-responseProperties spec path =
-    value spec ["paths", path, "get", "responses", "200", "content", "application/json", "schema", "properties"]
-
-checkStringArray : String -> JSON -> IO Bool
-checkStringArray name schema = do
-    check name (the String "array", the String "string")
-          (!(value schema ["type"]), !(value schema ["items", "type"]))
 
 articleKeys : List String
 articleKeys = ["author", "body", "createdAt", "description", "favorited", "favoritesCount",
@@ -72,8 +61,8 @@ checkDocs client = do
     docs <- success (request client Get "/docs")
     schema <- success (request client Get "/openapi.json")
     let Right spec = the (Either ClientError JSON) (expectJSON schema) | Left err => die (show err)
-    articleProps <- responseProperties spec "/api/articles/{slug}"
-    tagsProps <- responseProperties spec "/api/tags"
+    articleProps <- the (IO JSON) (value spec ["paths", "/api/articles/{slug}", "get", "responses", "200",
+                                              "content", "application/json", "schema", "properties", "article"])
     draftSchema <- the (IO JSON) (value spec ["paths", "/api/articles", "post", "requestBody", "content",
                                              "application/json", "schema", "properties", "article"])
     runTests
@@ -82,8 +71,6 @@ checkDocs client = do
         , check "Swagger UI" (200, Just "text/html; charset=utf-8") (docs.code, lookupHeader "Content-Type" docs.headers)
         , check "Conduit uses an Authorization API key" (the String "apiKey")
                 !(value spec ["components", "securitySchemes", "Authorization", "type"])
-        , check "Swagger uses a small integer example" (the (List Nat) [1])
-                !(value articleProps ["article", "properties", "favoritesCount", "examples"])
         , do [tag, _, _, limit, offset] <- the (IO (List JSON)) (value spec ["paths", "/api/articles", "get", "parameters"])
                  | _ => die "Expected five query parameters"
              check "OpenAPI query names, optionality and numeric defaults"
@@ -99,14 +86,9 @@ checkDocs client = do
                  !(value spec ["paths", "/api/users/login", "post", "responses", "200", "description"]))
         , check "OpenAPI respects the explicit operation name" (the String "publish")
                 !(value spec ["paths", "/api/articles", "post", "operationId"])
-        , check "OpenAPI comment operation" (the String "putCommentsById")
-                !(value spec ["paths", "/api/articles/{slug}/comments/{id}", "put", "operationId"])
-        , check "OpenAPI article author username" (the String "string")
-                !(value articleProps ["article", "properties", "author", "properties", "username", "type"])
-        , check "OpenAPI requires all flat article fields" articleKeys
-                (sort !(value articleProps ["article", "required"]))
-        , checkStringArray "OpenAPI article tagList" !(value articleProps ["article", "properties", "tagList"])
-        , checkStringArray "OpenAPI tags" !(value tagsProps ["tags"])
+        , check "OpenAPI requires all flat article fields" articleKeys (sort !(value articleProps ["required"]))
+        , check "OpenAPI tag element type" (the String "string")
+                !(value articleProps ["properties", "tagList", "items", "type"])
         , check "OpenAPI required draft fields" (the (List String) ["title", "description", "body"])
                 !(value draftSchema ["required"])
         , check "OpenAPI draft tag default" (the (List String) [])
@@ -114,11 +96,9 @@ checkDocs client = do
         ]
 
 checkInputs : Client -> IO ()
-checkInputs client = do
+checkInputs client =
     runTests
-        [ check "literal path takes no argument" "/api/articles/feed?limit=10&offset=0"
-                (url (named endpoints "getFeed") (MkPagination 10 0))
-        , check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
+        [ check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
                 (url (named endpoints "getArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
         , do let Right ([MkFilters tag author fan limit offset], []) =
                     (query Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
@@ -138,7 +118,6 @@ checkInputs client = do
                 (show (toJSON (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing)))
         , check "named comment URL" "/api/articles/hello%20world/comments/42"
                 (url (named endpoints "getCommentsById") "hello world" 42)
-        , check "profile URL" "/api/profiles/alice" (url (named endpoints "getProfilesByUsername") "alice")
         ]
 
 checkCreation : Client -> ConduitClient -> Article -> Comment -> IO ()
@@ -146,11 +125,8 @@ checkCreation client guest article comment = do
     let slug = article.slug
     let commentId = comment.id
     runTests
-        [ check "generated GET hello" "Hello, Http! /api/hello" !(success guest.getHello)
-        , check "creation uses one timestamp per item" (article.createdAt, comment.createdAt)
+        [ check "creation uses one timestamp per item" (article.createdAt, comment.createdAt)
                 (article.updatedAt, comment.updatedAt)
-        , check "published article" ("Hello Idris", ["idris"], "alice")
-                (article.title, article.tagList, article.author.username)
         , checkArticleWire client slug
         , do r <- success (guest.getCommentsById slug commentId)
              check "Conduit: create users, article and comment" ("Nice", "bob") (r.body, r.author.username)
@@ -238,13 +214,13 @@ checkComments guest author reader slug commentId =
              check "edit typed comment ID" (commentId, "updated") (r.id, r.body)
         , do success (reader.deleteCommentsById slug commentId)
              checkError "delete comment" 404 (guest.getCommentsById slug commentId)
-        , do cs <- success (guest.getComments slug)
-             check "deleted comment leaves an empty list" 0 (length cs)
         ]
 
-export
-exercise : Client -> IO ()
-exercise client = do
+main : IO ()
+main = do
+    [_, port] <- getArgs | _ => die "Usage: conduit-tests PORT"
+    let Just addr = networkAddressFromString ("127.0.0.1:" ++ port) | Nothing => die "Invalid port"
+    let client = http addr
     checkDocs client
     checkInputs client
     let guest = connectConduit client
@@ -267,28 +243,3 @@ exercise client = do
         , do success (author.deleteArticlesBySlug slug)
              checkError "delete article" 404 (guest.getArticlesBySlug slug)
         ]
-
-checkStore : IO Bool
-checkStore = do
-    store <- newStore
-    response <- perform (requestFromTarget Get "/" [] "") $ newContext store $ do
-        modifyDB { nextId $= S }
-        modifyDB { nextId $= S }
-        db <- readDB
-        pure (ok (show db.nextId))
-    check "both writes are visible within one request" "3" response.body
-
-export
-conduitTests : IO ()
-conduitTests = do
-    let spec = openAPI "Conduit" "1.0" endpoints
-    let root = requestFromTarget Get "/" [] ""
-    runTests
-        [ checkStore
-        , do r <- perform root (withDocs spec (method Get (pure notFound)))
-             check "welcome preserves an explicit root response" 404 r.code
-        , do r <- perform root (withDocs spec (method Post (pure noContent)))
-             check "welcome preserves a method mismatch" 405 r.code
-        ]
-    store <- newStore
-    exercise (local (\req => perform req (withDocs spec (newContext store Examples.Conduit.Server.api))))

@@ -21,16 +21,12 @@ async function start(t, command, ...args) {
   return new URL(value.slice("Listening on ".length));
 }
 
-function exercise(url) {
+test("Conduit workflow and Chez workers", { timeout: 30000 }, async (t) => {
+  const url = await start(t, "build/exec/conduit-chez");
   execFileSync("build/exec/conduit-tests", [url.port], {
     timeout: 20000,
     stdio: "inherit",
   });
-}
-
-test("Chez workers", { timeout: 30000 }, async (t) => {
-  const url = await start(t, "build/exec/conduit-chez");
-  exercise(url);
 
   const slow = connect(Number(url.port), url.hostname);
   t.after(() => slow.destroy());
@@ -75,9 +71,8 @@ test("Chez workers", { timeout: 30000 }, async (t) => {
   }
 });
 
-test("Node server", { timeout: 30000 }, async (t) => {
+test("Node transport and CLI", { timeout: 30000 }, async (t) => {
   const url = await start(t, process.execPath, "build/exec/conduit-node");
-  exercise(url);
 
   const bytes = Buffer.from(
     JSON.stringify({

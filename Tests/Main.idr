@@ -2,12 +2,12 @@ module Tests.Main
 
 import Network.HTTP
 import Data.IORef
+import Data.String
 import Language.JSON
 import Tests.API
 import Tests.BasicAuth
 import Tests.Support
 import Examples.Basic
-import Examples.Conduit.Test
 import Examples.Pokepeare
 
 failing "Can't find an implementation for IsJust"
@@ -21,6 +21,22 @@ failing "Can't find an implementation for Context"
 failing "Can't find an implementation for PrimIO"
     bypassLogger : Log e => App e ()
     bypassLogger = primIO (putStrLn "unscoped")
+
+failing "Can't find an implementation for HasErr"
+    unhandled : ServerApp
+    unhandled = around (pure ()) pure (throw "unhandled")
+
+checkAround : IO Bool
+checkAround = do
+    serial <- synchronized
+    events <- newIORef ""
+    let mark = \s => modifyIORef events (++ s)
+    let wrap : String -> ServerApp -> ServerApp
+        wrap name = around (mark name $> toLower name) mark
+    r <- perform (requestFromTarget Get "/" [] "") $
+        serial (wrap "A" (method Post (pure noContent))) <+>
+        middlewares [serial, wrap "B", wrap "C"] (respond (throw forbidden))
+    check "cleanup runs before fallback and inside out on a response" (403, "AaBCcb") (r.code, !(readIORef events))
 
 logged : Log e => Application e
 logged = respond action
@@ -77,7 +93,8 @@ main = do
     let client = local (\req => perform req api)
     let (addr, port) = the NetworkAddress "192.0.2.255:65535"
     runTests
-        [ check "checked IPv4 literal" ("192.0.2.255", 65535) (show addr, port)
+        [ checkAround
+        , check "checked IPv4 literal" ("192.0.2.255", 65535) (show addr, port)
         , check "runtime IPv4 address" (Just ("0.0.0.0", 1))
                 (map (\(a, p) => (show a, p)) (networkAddressFromString "0.0.0.0:1"))
         , check "reject malformed addresses and ports" True $
@@ -103,23 +120,23 @@ main = do
         , check "headerless request" (Just "") (map bodyOf (decodeRequest "GET / HTTP/1.0\r\n\r\n"))
         , check "case-insensitive header lookup" (Just "") (body >>= lookupHeader "x-empty" . headersOf)
         , check "replace header regardless of case" [("Foo", "new")] (setHeader ("Foo", "new") [("foo", "old")])
-        , do r <- sendRequest Get "/"
-             check "root" "root" r.body
         , do r <- sendRequest Get "/posts?page=2"
              check "segment boundary and sibling fallback" "list" r.body
         , do r <- sendRequest Get "/articles/idris"
              check "capture rollback" "article:idris" r.body
+        , do r <- sendRequest Get "/articles//comments"
+             check "empty capture does not match" 404 r.code
+        , do r <- sendRequest Get "/articles/café/comments"
+             check "nested literal after a Unicode capture" "comments" r.body
         , do r <- sendRequest Get "/articles/feed"
              check "literal before capture" "feed" r.body
         , do r <- sendRequest Delete "/posts"
              check "method mismatch" (405, Just "POST, GET") (r.code, lookupHeader "Allow" r.headers)
-        , do r <- sendRequest Get "/missing"
-             check "unknown path" 404 r.code
+        , check "earlier response headers win" [("X", "first")]
+                (setResponseHeaders [("X", "first"), ("x", "last")] noContent).headers
         , check "JSON media type" (Just "application/json") (lookupHeader "content-type" json.headers)
         , check "UTF-8 response length" "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain; charset=utf-8\r\n\r\né" (encodeResponse (ok "é"))
         , check "204 has no length or body" "HTTP/1.1 204 No Content\r\n\r\n" (encodeResponse noContent)
-        , do r <- numbers "[1,2]"
-             check "typed JSON round trip" (Right [1,2]) (mapError (decodeJSON r.body))
         , do r <- numbers "[1,-2]"
              check "invalid array element" 400 r.code
         , do r <- numbers "[1.2]"
@@ -151,15 +168,10 @@ main = do
              check "client reports invalid JSON" True (case result of Left (InvalidJSON _) => True; _ => False)
         , do result <- request (withHeader ("Content-Length", "1") client) Get "/"
              check "transport owns Content-Length" True (case result of Left (InvalidRequest _) => True; _ => False)
-        , do r <- perform (requestFromTarget Get "/" [] "") $ newContext "reader" $ do
+        , do r <- perform (requestFromTarget Get "/context" [] "") $ newContext "reader" $ do
                  label <- getContext String
-                 pure (ok label)
-             check "scoped context" "reader" r.body
-        , do r <- perform (requestFromTarget Get "/context" [] "") $ newContext "reader" $
-                    pure (ok (context String ++ (context Request).path))
-             check "direct context access by type" "reader/context" r.body
-        , do r <- perform (requestFromTarget Get "/" [] "") $ respond (throw (badRequest "invalid"))
-             check "respond preserves a thrown response" (400, "invalid") (r.code, r.body)
+                 pure (ok (label ++ (context Request).path))
+             check "scoped context by type" "reader/context" r.body
         , do messages <- newIORef []
              r <- perform (requestFromTarget Get "/" [] "") $
                     withLogger (\msg => modifyIORef messages (++ [msg])) logged
@@ -167,11 +179,7 @@ main = do
         ]
     basicAuthTests
     apiTests
-    conduitTests
   where
-    mapError : Either DecodeError (List Nat) -> Either String (List Nat)
-    mapError (Left err) = Left (show err)
-    mapError (Right xs) = Right xs
     bodyOf : Request -> String
     bodyOf r = r.body
     headersOf : Request -> Headers

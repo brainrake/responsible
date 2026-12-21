@@ -7,7 +7,7 @@ rm -f build/exec/responsible-tests build/exec/responsible-tests-node \
     ./build.sh chez -o responsible-tests Tests/Main.idr
     build/exec/responsible-tests
     ./build.sh chez -o conduit-chez Examples/Conduit/Server.idr
-    ./build.sh chez -o conduit-tests Examples/Conduit/TestHTTP.idr
+    ./build.sh chez -o conduit-tests Examples/Conduit/Test.idr
     ./build.sh chez -o conduit-cli Examples/Conduit/CLI.idr
 ) &
 native=$!

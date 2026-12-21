@@ -207,13 +207,16 @@ apiTests = do
     let guest = connectNotes anonymous
     let tokens = local (\req => perform req dispatchToken)
     let schema = openAPI "Notes" "1" spec
+    let root = requestFromTarget Get "/" [] ""
     let bearer = openAPI "Token" "1" tokenAPI
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
     let parseReply = parseArgs (named cliSpec "reply")
     runTests
         [ check "route blocks preserve order" (the (List String) ["getHello", "postHere", "getHelloByName"])
                 (map operationName Examples.HelloAPI.endpoints)
-        , check "Hello GET" "Hello, Http! /hello" (either show id !(greetings.getHello))
+        , do explicit <- perform root (withDocs schema (method Get (pure notFound)))
+             mismatch <- perform root (withDocs schema (method Post (pure noContent)))
+             check "welcome preserves explicit responses and method mismatches" (404, 405) (explicit.code, mismatch.code)
         , check "Hello POST" "Hello, Http! /hello/post-here" (either show id !(greetings.postHere))
         , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.getHelloByName "Ada Lovelace"))
         , check "schema-only derivation keeps nullable fields required"
