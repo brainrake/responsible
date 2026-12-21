@@ -8,6 +8,7 @@ modules =
     Data.JSON,
     Data.JSON.Derive,
     Data.JSON.Schema,
+    Data.UTF8,
     Language.Reflection.Record,
     Network.Address,
     Network.HTTP,
