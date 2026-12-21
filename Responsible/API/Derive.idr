@@ -115,6 +115,11 @@ clientDecls label ops = do
         , IDef EmptyFC login [PatClause EmptyFC (IVar EmptyFC login) loginBody]
         ]
 
+||| Generate a flat client with `connect<Name>` and, for protected APIs, `connect<Name>As`.
+export
+deriveClient : String -> Name -> Elab ()
+deriveClient label source = operations source >>= clientDecls label >>= declare
+
 Loaders : Type
 Loaders = List (Nat, Name, TTImp)
 
@@ -138,69 +143,15 @@ loaders op = do
     result (IPi _ _ _ _ _ rest) = result rest
     result _ = Nothing
 
-wireArgs : Operation -> List (Nat, Type)
-wireArgs op = zip [0 .. length op.args `minus` 1] op.args
-
-handlerArgs : Operation -> Loaders -> List (Nat, Type)
-handlerArgs op found = filter (\(i, _) => not (elem i (map fst found))) (wireArgs op)
-
-handlerDecls : TTImp -> TTImp -> Operations -> Elab (List Decl)
-handlerDecls user extra ops = for ops $ \spec => do
-    let n = spec.key
-    found <- loaders spec
-    let rows = [row | (_, _, row) <- found]
-    unless (nub (map show rows) == map show rows) $ fail ("Duplicate resource context for " ++ n)
-    let contexts : List TTImp = `(Maybe ~(user)) :: (if (isJust spec.auth) then user :: rows else rows)
-    let effects = foldr (\row, rest => `(Context ~(row) :: ~(rest))) extra contexts
-    result <- quote spec.result
-    fn <- signature (map snd (handlerArgs spec found)) `(App e ~(result))
-    let ty = `({0 e : List Error} -> Has (Context Request :: Exception Response :: ~(effects)) e => ~(fn))
-    pure (IClaim (NoFC (MkIClaimData MW Private [] (MkTy EmptyFC (NoFC (ident n)) ty))))
-
-||| Generate a flat client with `connect<Name>` and, for protected APIs, `connect<Name>As`.
-export
-deriveClient : String -> Name -> Elab ()
-deriveClient label source = operations source >>= clientDecls label >>= declare
-
-||| Declare handlers, replacing captures with contexts where a `load<Path>By<Key>` function exists.
-export
-declareHandlers : Name -> Name -> Name -> Elab ()
-declareHandlers source principal effects =
-    declare !(handlerDecls (IVar EmptyFC principal) `([~(IVar EmptyFC effects)]) !(operations source))
-
-publicOperations : Name -> Elab Operations
-publicOperations source = do
-    ops <- operations source
-    for_ ops $ \spec =>
-        when (isJust spec.auth) $ fail ("Protected operation in public API: " ++ spec.key)
-    pure ops
-
-||| The API and handler requirements shared by declaration and binding.
-public export
-data ServerSpec
-    = ||| Generate a client and public handlers with request context.
-      Public String Name
-    | ||| Use an API, principal type and application effects, in that order.
-      Server Name Name Name
-
-||| Declare handler signatures before their definitions.
-export
-declareAPI : ServerSpec -> Elab ()
-declareAPI (Server source principal effects) = declareHandlers source principal effects
-declareAPI (Public label source) = do
-    ops <- publicOperations source
-    -- Keep client projections out of the handlers' namespace.
-    declare [INamespace EmptyFC (MkNS ["Clients"]) !(clientDecls label ops)]
-    declare !(handlerDecls `(Void) `([]) ops)
-
 -- Keep the wire signature, resolving keys in route order inside the auth scope.
-wrapHandler : Operation -> Loaders -> TTImp -> TTImp
+wrapHandler : Operation -> List (Nat, Name) -> TTImp -> TTImp
 wrapHandler spec [] handler = handler
 wrapHandler spec found handler =
     let arg = \i => "wireArg" ++ show (the Nat i)
-        names = map (arg . fst) (wireArgs spec)
-        plain = map (var . arg . fst) (handlerArgs spec found)
-        loads = [IApp EmptyFC (IVar EmptyFC loader) (var (arg i)) | (i, loader, _) <- found]
+        indices = [0 .. length spec.args `minus` 1]
+        names = map arg indices
+        plain = [var (arg i) | i <- indices, not (elem i (map fst found))]
+        loads = [IApp EmptyFC (IVar EmptyFC loader) (var (arg i)) | (i, loader) <- found]
         body = foldr (\load, k => `(resolve ~(load) ~(k))) (app handler plain) loads in
     foldr lambda1 body names
 
@@ -211,33 +162,23 @@ bindingsFor ops = do
         -- A type claim without a definition still appears in getInfo.
         when (null !(getInfo handler)) $ fail ("Missing handler: " ++ spec.key)
         when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ spec.key)
-        let ref = wrapHandler spec !(loaders spec) (IVar EmptyFC handler)
+        matches <- loaders spec
+        let rows = [show row | (_, _, row) <- matches]
+        unless (nub rows == rows) $ fail ("Duplicate resource context for " ++ spec.key)
+        let ref = wrapHandler spec [(i, fn) | (i, fn, _) <- matches] (IVar EmptyFC handler)
         let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
         pure `(Bind ~(spec.ref) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
 
-||| Bind each operation to its named handler in the current namespace.
+||| Bind local handlers, requiring a verifier exactly when the API has protected routes.
 export
-bindAPI : Name -> Elab (List (Binding principal e))
-bindAPI source = operations source >>= bindingsFor >>= check
-
-exportDefinition : String -> TTImp -> TTImp -> Elab ()
-exportDefinition name ty body = do
-    unless (validName name) $ fail ("Invalid API name: " ++ name)
-    let fn = ident name
-    declare [ IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
-            , IDef EmptyFC fn [PatClause EmptyFC (IVar EmptyFC fn) body] ]
-
-||| Bind the handlers and export a named API or a dispatcher taking a Maybe principal.
-export
-exportAPI : String -> ServerSpec -> Elab ()
-exportAPI name (Public _ source) = do
-    bindings <- publicOperations source >>= bindingsFor
-    let ty = `({0 e : List Error} -> Routing e => Application e)
-    exportDefinition name ty `(respond (servePublic ~(bindings)))
-exportAPI name (Server source principal effects) = do
-    bindings <- operations source >>= bindingsFor
-    let user = IVar EmptyFC principal
-    let deps = IVar EmptyFC effects
-    let ty = `({0 e : List Error} -> Routing e => ~(deps) (Response :: e) => Maybe ~(user) -> Application e)
-    exportDefinition name ty `(\viewer => respond (serve viewer ~(bindings)))
+bindAPI : Name -> {default Nothing auth : Maybe Name} -> Elab (Application e)
+bindAPI source {auth} = do
+    ops <- operations source
+    Nothing <- pure (find (\op => isJust op.auth && isNothing auth) ops)
+        | Just op => fail ("Missing authentication verifier for " ++ op.key)
+    bindings <- bindingsFor ops
+    Just name <- pure auth | Nothing => check `(respond (servePublic ~(bindings)))
+    let verify = IVar EmptyFC name
+    Just scheme <- authScheme ops | Nothing => fail ("Unused authentication verifier: " ++ show name)
+    check `(respond (serveWith (verifyAuth ~(scheme) ~(verify) (context Request).headers) ~(bindings)))

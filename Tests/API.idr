@@ -3,6 +3,7 @@ module Tests.API
 import Responsible
 import Responsible.API.Literals
 import Tests.Support
+import System
 import Examples.HelloAPI
 
 %language ElabReflection
@@ -55,35 +56,42 @@ spec = "notes" </>
 Principal : Type
 Principal = String
 
-0 NoEffects : List Error -> Type
-NoEffects = Has []
-
 audit : API
 audit = "audit-log" </> nat "id" </> "status" </> GET {name = "auditStatus"} text
+
+auditStatus : Nat -> App e String
+auditStatus = pure . show
 
 failing "Expected loadAuditLogById : key -> App e row"
     loadAuditLogById : Nat -> Nat
     loadAuditLogById = S
 
-    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
+    auditAPI : Routing e => Application e
+    auditAPI = %runElab bindAPI `{audit}
 
 namespace WrongKey
     loadAuditLogById : String -> App e Note
     loadAuditLogById = pure . MkNote . length
 
-    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
-
+    auditStatus : Context Note e => App e String
     auditStatus = pure "ok"
 
     failing "Mismatch between"
-        %runElab exportAPI "auditAPI" (Server `{audit} `{Principal} `{NoEffects})
+        auditAPI : Routing e => Application e
+        auditAPI = %runElab bindAPI `{audit}
 
 namespace Other
     loadAuditLogById : Nat -> App e Note
     loadAuditLogById = pure . MkNote
 
 failing "Ambiguous resource loader: loadAuditLogById"
-    %runElab declareHandlers `{audit} `{Principal} `{NoEffects}
+    auditAPI : Routing e => Application e
+    auditAPI = %runElab bindAPI `{audit}
+
+verify : Exception Response e => String -> String -> App e (Maybe Principal)
+verify "alice" "p:ass" = pure (Just "alice")
+verify "error" _ = throw serverError
+verify _ _ = pure Nothing
 
 namespace Server
     loadHistoryByOwnerById : Nat -> App e Note
@@ -111,14 +119,30 @@ namespace Server
         pure (user ++ ": " ++ text)
 
     export
-    runAPI : Routing e => Maybe String -> Application e
-    runAPI viewer = respond (serve viewer (%runElab bindAPI `{spec}))
+    runAPI : Routing e => Application e
+    runAPI = %runElab bindAPI `{spec}
+        {auth = Just `{verify}}
 
 public export
 tokenAPI : API
 tokenAPI = authenticated Bearer $ "me" </> GET text
 
 %runElab deriveClient "Token" `{tokenAPI}
+
+namespace Tokens
+    getMe : Context Principal e => App e String
+    getMe = pure (context Principal)
+
+    verifyToken : String -> App e (Maybe Principal)
+    verifyToken key = pure (if key == "demo" then Just "alice" else Nothing)
+
+    export
+    dispatchToken : Routing e => Application e
+    dispatchToken = %runElab bindAPI `{tokenAPI} {auth = Just `{verifyToken}}
+
+    failing "Mismatch between"
+        wrongVerifier : Routing e => Application e
+        wrongVerifier = %runElab bindAPI `{tokenAPI} {auth = Just `{verify}}
 
 mixed : API
 mixed = spec ++ tokenAPI
@@ -130,13 +154,42 @@ failing "Can't find an implementation for Context"
     leak : Has [Context Request, Exception Response] e => Handler Principal e (named Tests.API.spec "getSearch")
     leak (Find term) = pure (context Principal ++ term)
 
+sample : API
+sample = "sample" </> nat "id" </> GET text
+
+namespace WrongArgument
+    getSampleById : String -> App e String
+    getSampleById = pure
+
+    failing "Mismatch between"
+        badArgument : Routing e => Application e
+        badArgument = %runElab bindAPI `{sample}
+
+namespace WrongResult
+    getSampleById : Nat -> App e Nat
+    getSampleById = pure
+
+    failing "Mismatch between"
+        badResult : Routing e => Application e
+        badResult = %runElab bindAPI `{sample}
+
+namespace MissingContext
+    getSampleById : Context Principal e => Nat -> App e String
+    getSampleById _ = pure (context Principal)
+
+    failing "Can't find an implementation for Context"
+        badContext : Routing e => Application e
+        badContext = %runElab bindAPI `{sample}
+
 namespace Incomplete
     failing "Missing handler: getSearch"
-        incomplete : List (Binding String Init)
-        incomplete = %runElab bindAPI `{spec}
+        getSearch : Search -> App e String
+        incompleteAPI : Routing e => Application e
+        incompleteAPI = %runElab bindAPI `{spec} {auth = Just `{verify}}
 
     failing "Missing handler: getHello"
-        %runElab exportAPI "incompleteAPI" (Public "Hello" `{Examples.HelloAPI.endpoints})
+        incompleteAPI : Routing e => Application e
+        incompleteAPI = %runElab bindAPI `{Examples.HelloAPI.endpoints}
 
 failing "Unknown operation: missing"
     missing : Endpoint
@@ -161,14 +214,9 @@ collision = "api" </>
 failing "Duplicate operation: getRecentPosts"
     %runElab deriveClient "Collision" `{Tests.API.collision}
 
-publicNotes : ServerSpec
-publicNotes = Public "PublicNotes" `{Tests.API.spec}
-
-failing "Protected operation in public API: writeNote"
-    %runElab declareAPI publicNotes
-
-failing "Protected operation in public API: writeNote"
-    %runElab exportAPI "notesAPI" publicNotes
+failing "Missing authentication verifier for writeNote"
+    notesAPI : Routing e => Application e
+    notesAPI = %runElab bindAPI `{Tests.API.spec}
 
 doc : JSON -> List String -> Maybe JSON
 doc json [] = Just json
@@ -177,9 +225,12 @@ doc json (key :: rest) = either (const Nothing) (\child => doc child rest) (fiel
 export
 apiTests : IO ()
 apiTests = do
-    let client = local (\req => perform req (runAPI (Just "alice")))
-    let notes = connectNotes client
-    let guest = connectNotes (local (\req => perform req (runAPI Nothing)))
+    let anonymous = local (\req => perform req runAPI)
+    let Just notes = connectNotesAs "alice" "p:ass" anonymous | Nothing => exitFailure
+    let Just auth = basicAuthorization "alice" "p:ass" | Nothing => exitFailure
+    let client = withHeader auth anonymous
+    let guest = connectNotes anonymous
+    let tokens = local (\req => perform req dispatchToken)
     let schema = openAPI "Notes" "1" spec
     let bearer = openAPI "Token" "1" tokenAPI
     let greetings = connectHello (local (\req => perform req Examples.HelloAPI.api))
@@ -228,6 +279,20 @@ apiTests = do
              check "public handler sees signed-in principal" (Just "alice") user
         , do Right user <- guest.getViewer | Left err => check "guest" "success" (show err)
              check "public handler sees anonymous request" Nothing user
+        , do let Just h = basicAuthorization "error" "test" | Nothing => pure False
+             let send = \verb, path => perform (requestFromTarget verb path [h] "") runAPI
+             miss <- send Get "/missing"
+             wrongMethod <- send Get "/notes"
+             matched <- send Post "/notes"
+             check "only matched routes run the verifier and catch its response" (404, 405, 500)
+                   (miss.code, wrongMethod.code, matched.code)
+        , do Right r <- request anonymous Post "/notes" | Left err => check "challenge" "success" (show err)
+             check "Basic challenge precedes input decoding" (401, Just "Basic realm=\"notes\", charset=\"UTF-8\"")
+                (r.code, lookupHeader "WWW-Authenticate" r.headers)
+        , do let Just denied = connectNotesAs "alice" "wrong" anonymous | Nothing => pure False
+             Left (UnexpectedStatus r) <- denied.writeNote "hello" | _ => pure False
+             check "Basic verifier rejects wrong password" 401 r.code
+        , check "Basic rejects invalid client credentials" True (isNothing (connectNotesAs "a:b" "pass" anonymous))
         , check "Basic OpenAPI scheme" (Just (JObject [("type", JString "http"), ("scheme", JString "basic")]))
                 (doc schema ["components", "securitySchemes", "basicAuth"])
         , check "Basic OpenAPI requirement" (Just (JArray [JObject [("basicAuth", JArray [])]]))
@@ -236,6 +301,15 @@ apiTests = do
                 (doc schema ["paths", "/notes/viewer", "get", "security"])
         , check "Bearer OpenAPI scheme" (Just (JString "bearer"))
                 (doc bearer ["components", "securitySchemes", "bearerAuth", "scheme"])
+        , check "Bearer rejects malformed tokens" True (isNothing (connectTokenAs "bad token" tokens))
+        , check "API key uses the declared header" (Just ("X-Key", "demo")) (authHeader (ApiKey "X-Key") "demo")
+        , do let Just token = connectTokenAs "demo" tokens | Nothing => pure False
+             check "Bearer strips the scheme before verification" "alice" (either show id !(token.getMe))
+        , do let Just denied = connectTokenAs "unknown" tokens | Nothing => pure False
+             Left (UnexpectedStatus r) <- denied.getMe | _ => pure False
+             check "Bearer requires a verified token" 401 r.code
+        , do Left (UnexpectedStatus r) <- (connectToken tokens).getMe | _ => pure False
+             check "Bearer challenge" (401, Just "Bearer") (r.code, lookupHeader "WWW-Authenticate" r.headers)
         , do Right r <- raw client (named spec "writeNote") "hello" | Left err => check "status" "success" (show err)
              check "server uses the POST override" 202 r.code
         , do Right text <- notes.writeNote "hello" | Left err => check "write" "success" (show err)

@@ -74,9 +74,6 @@ setFavorite add = do
     saveArticle updated
     toArticle updated
 
-server : ServerSpec
-server = Server `{endpoints} `{UserRow} `{ConduitEffects}
-
 getHello : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 
@@ -208,13 +205,10 @@ deleteCommentsById = do
     checkOwner comment.author
     saveArticle ({ comments $= filter ((/= comment.cid) . cid) } article)
 
-%runElab exportAPI "dispatch" server
-
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = do
-    user <- authenticate
-    header (allowOrigin "*") $ dispatch user
+api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints}
+    {auth = Just `{authenticate}}
 
 main : IO ()
 main = do

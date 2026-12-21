@@ -92,12 +92,10 @@ now = timestamp <$> primIO (clockTime UTC)
 
 -- Demo only: predictable local tokens and an in-memory equality check, not secure auth.
 export
-authenticate : Has [ConduitEffects, Context Request] e => App e (Maybe UserRow)
-authenticate = case lookupHeader "Authorization" (context Request).headers of
-    Nothing => pure Nothing
-    Just credential => do
-        db <- readDB
-        pure (find (\u => credential == "Token " ++ u.user.token) db.users)
+authenticate : ConduitEffects e => String -> App e (Maybe UserRow)
+authenticate credential = do
+    db <- readDB
+    pure (find (\u => credential == "Token " ++ u.user.token) db.users)
 
 export
 insertUser : ConduitEffects e => UserRow -> App e ()
