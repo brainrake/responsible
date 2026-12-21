@@ -14,21 +14,33 @@ validName name = case unpack name of
     [] => False
     c :: cs => isLower c && all (\ch => isAlphaNum ch || ch == '_') cs
 
+-- Passing whole endpoints through Elab also normalizes their codecs and schemas.
+record Operation where
+    constructor MkOperation
+    key : String
+    args : List Type
+    result : Type
+    protected : Bool
+    captures : List (Nat, Name)
+    ref : TTImp
+
 Operations : Type
-Operations = List (String, Endpoint, TTImp)
+Operations = List Operation
 
 operations : Name -> Elab Operations
 operations source = do
-    [(qualified, _)] <- getType source | _ => fail "Expected one unambiguous API declaration"
+    [(qualified, _)] <- getInfo source | _ => fail "Expected one unambiguous API declaration"
     let ref = IVar EmptyFC qualified
     ops <- the (Elab API) (check ref)
     when (null ops) $ fail "Cannot derive an empty API"
-    let entries = map (\op => (operationName op, op)) ops
+    -- Evaluate each name once before inspecting its characters.
+    names <- for ops (pure . operationName)
+    let entries = zip names ops
     Nothing <- pure (duplicate (map routeKey ops))
         | Just key => do
             let matches = filter ((== key) . routeKey) ops
             fail ("Duplicate route: " ++ joinBy ", " (map routeLabel matches))
-    Nothing <- pure (duplicate (map fst entries))
+    Nothing <- pure (duplicate names)
         | Just key => do
             let clashes = [routeLabel op | (name, op) <- entries, name == key]
             fail ("Duplicate operation: " ++ key ++ "\n  " ++ joinBy "\n  " clashes ++
@@ -40,7 +52,8 @@ operations source = do
         unless (nub codes == codes) $ fail ("Ambiguous response status for " ++ key)
         -- Avoid normalizing every preceding route name for each generated type.
         pos <- quote i
-        pure (key, op, `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
+        let captures = [(idx, ident ("load" ++ pathName (take end op.input.parts))) | (idx, end) <- op.input.pathArgs]
+        pure (MkOperation key op.args op.result op.protected captures `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty}))
   where
     routeLabel : Endpoint -> String
     routeLabel op = show op.verb ++ " " ++ pathTemplate op
@@ -48,10 +61,12 @@ operations source = do
     isBody : Part -> Bool
     isBody (Body _) = True
     isBody _ = False
+
     path : Part -> Maybe (Maybe String)
     path (Literal s) = Just (Just s)
     path (PathParam _ _) = Just Nothing
     path _ = Nothing
+
     routeKey : Endpoint -> (String, List (Maybe String))
     routeKey op = (show op.verb, mapMaybe path op.input.parts)
 
@@ -70,16 +85,16 @@ signature args result = do
 
 clientDecls : String -> Operations -> Elab (List Decl)
 clientDecls label ops = do
-    fields <- for ops $ \(n, spec, _) => do
+    fields <- for ops $ \spec => do
         result <- quote spec.result
         ty <- signature spec.args `(Result ~(result))
-        pure (MkIField EmptyFC MW ExplicitArg (ident n) ty)
+        pure (MkIField EmptyFC MW ExplicitArg (ident spec.key) ty)
     let recordName = ident (label ++ "Client")
         ctor = ident ("Mk" ++ label ++ "Client")
         fn = ident ("connect" ++ label)
         ty = `(Client -> ~(IVar EmptyFC recordName))
         client = IVar EmptyFC (ident "transportClient")
-        rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\(_, _, op) => `(call ~(client) ~(op))) ops)
+        rhs = foldl (IApp EmptyFC) (IVar EmptyFC ctor) (map (\op => `(call ~(client) ~(op.ref))) ops)
     pure [ IRecord EmptyFC Nothing (SpecifiedValue Public) Nothing (MkRecord EmptyFC recordName [] [] ctor fields)
          , IClaim (NoFC (MkIClaimData MW Export [] (MkTy EmptyFC (NoFC fn) ty)))
          , IDef EmptyFC fn [PatClause EmptyFC (IApp EmptyFC (IVar EmptyFC fn) client) rhs]
@@ -89,10 +104,9 @@ Loaders : Type
 Loaders = List (Nat, Name, TTImp)
 
 -- Only an absent loader leaves a capture as an ordinary handler argument.
-loaders : Endpoint -> Elab Loaders
+loaders : Operation -> Elab Loaders
 loaders op = do
-    found <- for op.input.pathArgs $ \(i, end) => do
-        let name = ident ("load" ++ pathName (take end op.input.parts))
+    found <- for op.captures $ \(i, name) => do
         [(qualified, ty)] <- getType name
             | [] => pure Nothing
             | _ => fail ("Ambiguous resource loader: " ++ show name)
@@ -109,14 +123,15 @@ loaders op = do
     result (IPi _ _ _ _ _ rest) = result rest
     result _ = Nothing
 
-wireArgs : Endpoint -> List (Nat, Type)
+wireArgs : Operation -> List (Nat, Type)
 wireArgs op = zip [0 .. length op.args `minus` 1] op.args
 
-handlerArgs : Endpoint -> Loaders -> List (Nat, Type)
+handlerArgs : Operation -> Loaders -> List (Nat, Type)
 handlerArgs op found = filter (\(i, _) => not (elem i (map fst found))) (wireArgs op)
 
 handlerDecls : TTImp -> TTImp -> Operations -> Elab (List Decl)
-handlerDecls user extra ops = for ops $ \(n, spec, _) => do
+handlerDecls user extra ops = for ops $ \spec => do
+    let n = spec.key
     found <- loaders spec
     let rows = [row | (_, _, row) <- found]
     unless (nub (map show rows) == map show rows) $ fail ("Duplicate resource context for " ++ n)
@@ -141,8 +156,8 @@ declareHandlers source principal effects =
 publicOperations : Name -> Elab Operations
 publicOperations source = do
     ops <- operations source
-    for_ ops $ \(name, spec, _) =>
-        when spec.protected $ fail ("Protected operation in public API: " ++ name)
+    for_ ops $ \spec =>
+        when spec.protected $ fail ("Protected operation in public API: " ++ spec.key)
     pure ops
 
 ||| The API and handler requirements shared by declaration and binding.
@@ -164,7 +179,7 @@ declareAPI (Public label source) = do
     declare !(handlerDecls `(Void) `([]) ops)
 
 -- Keep the wire signature, resolving keys in route order inside the auth scope.
-wrapHandler : Endpoint -> Loaders -> TTImp -> TTImp
+wrapHandler : Operation -> Loaders -> TTImp -> TTImp
 wrapHandler spec [] handler = handler
 wrapHandler spec found handler =
     let arg = \i => "wireArg" ++ show (the Nat i)
@@ -176,15 +191,14 @@ wrapHandler spec found handler =
 
 bindingsFor : Operations -> Elab TTImp
 bindingsFor ops = do
-    bindings <- for ops $ \(n, spec, op) => do
-        handler <- inCurrentNS (ident n)
-        -- A type claim without a definition still appears in getType. A defined
-        -- App handler refers to at least its result type or implementation.
-        when (null !(getType handler)) $ fail ("Missing handler: " ++ n)
-        when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ n)
+    bindings <- for ops $ \spec => do
+        handler <- inCurrentNS (ident spec.key)
+        -- A type claim without a definition still appears in getInfo.
+        when (null !(getInfo handler)) $ fail ("Missing handler: " ++ spec.key)
+        when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ spec.key)
         let ref = wrapHandler spec !(loaders spec) (IVar EmptyFC handler)
         let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
-        pure `(Bind ~(op) ~(body))
+        pure `(Bind ~(spec.ref) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
 
 ||| Bind each operation to its named handler in the current namespace.

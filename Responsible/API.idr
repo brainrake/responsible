@@ -129,18 +129,13 @@ public export
 authenticated : Routes a => List a -> API
 authenticated groups = map (\op => { protected := True } op) (routes groups)
 
-||| Resolve an operation name at compile time, leaving only an indexed lookup.
+||| Resolve an operation name at compile time.
 %macro
 export
 named : API -> String -> Elab Endpoint
-named api key = do
-    ref <- quote api
-    pos <- position 0 api
-    check `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty})
-  where
-    position : Nat -> API -> Elab TTImp
-    position i [] = fail ("Unknown operation: " ++ key)
-    position i (op :: rest) = if operationName op == key then quote i else position (S i) rest
+named api key = case lookup api key of
+    Nothing => fail ("Unknown operation: " ++ key)
+    Just op => pure op
 
 ||| Render the path and query components of a request.
 export
