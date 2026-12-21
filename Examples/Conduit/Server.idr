@@ -208,7 +208,9 @@ deleteCommentsById = do
 export
 api : Has [Routing, ConduitEffects] e => Application e
 api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints}
-    {auth = Just `{authenticate}}
+    { auth = Just `{authenticate}
+    , loaders = [ `{loadArticlesBySlug}, `{loadCommentsById}, `{loadProfilesByUsername} ]
+    }
 
 main : IO ()
 main = do

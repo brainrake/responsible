@@ -120,20 +120,20 @@ export
 deriveClient : String -> Name -> Elab ()
 deriveClient label source = operations source >>= clientDecls label >>= declare
 
-Loaders : Type
-Loaders = List (Nat, Name, TTImp)
-
--- Only an absent loader leaves a capture as an ordinary handler argument.
-loaders : Operation -> Elab Loaders
-loaders op = do
-    found <- for op.captures $ \(i, name) => do
+checkLoaders : Operations -> List Name -> Elab (List (Name, String))
+checkLoaders ops names = do
+    let captures = [key | op <- ops, (_, key) <- op.captures]
+    let keys = map dropNS names
+    for names $ \name => do
+        let key = dropNS name
+        unless (elem key captures) $ fail ("Unused resource loader: " ++ show name)
+        when (length (filter (== key) keys) > 1) $ fail ("Duplicate resource loader: " ++ show key)
         [(qualified, ty)] <- getType name
-            | [] => pure Nothing
+            | [] => fail ("Unknown resource loader: " ++ show name)
             | _ => fail ("Ambiguous resource loader: " ++ show name)
         when (null !(getReferredFns qualified)) $ fail ("Missing definition for resource loader: " ++ show name)
         Just row <- pure (result ty) | Nothing => fail ("Expected " ++ show name ++ " : key -> App e row")
-        pure (Just (i, qualified, row))
-    pure (catMaybes found)
+        pure (qualified, show row)
   where
     result : TTImp -> Maybe TTImp
     result (IPi _ _ ExplicitArg _ _ (IApp _ fn row)) = do
@@ -155,29 +155,30 @@ wrapHandler spec found handler =
         body = foldr (\load, k => `(resolve ~(load) ~(k))) (app handler plain) loads in
     foldr lambda1 body names
 
-bindingsFor : Operations -> Elab TTImp
-bindingsFor ops = do
+bindingsFor : Operations -> List Name -> Elab TTImp
+bindingsFor ops loaders = do
+    registered <- checkLoaders ops loaders
     bindings <- for ops $ \spec => do
         handler <- inCurrentNS (ident spec.key)
         -- A type claim without a definition still appears in getInfo.
         when (null !(getInfo handler)) $ fail ("Missing handler: " ++ spec.key)
         when (null !(getReferredFns handler)) $ fail ("Missing handler: " ++ spec.key)
-        matches <- loaders spec
-        let rows = [show row | (_, _, row) <- matches]
+        let matches = [((i, fn), row) | (i, key) <- spec.captures, (fn, row) <- registered, dropNS fn == key]
+        let rows = map snd matches
         unless (nub rows == rows) $ fail ("Duplicate resource context for " ++ spec.key)
-        let ref = wrapHandler spec [(i, fn) | (i, fn, _) <- matches] (IVar EmptyFC handler)
+        let ref = wrapHandler spec (map fst matches) (IVar EmptyFC handler)
         let body = ILam EmptyFC MW AutoImplicit (Just (ident "principalCtx")) (Implicit EmptyFC False) ref
         pure `(Bind ~(spec.ref) ~(body))
     pure $ foldr (\x, xs => `(~(x) :: ~(xs))) `([]) bindings
 
-||| Bind local handlers, requiring a verifier exactly when the API has protected routes.
+||| Bind local handlers and loaders, requiring a verifier exactly when the API has protected routes.
 export
-bindAPI : Name -> {default Nothing auth : Maybe Name} -> Elab (Application e)
-bindAPI source {auth} = do
+bindAPI : Name -> {default Nothing auth : Maybe Name} -> {default [] loaders : List Name} -> Elab (Application e)
+bindAPI source {auth} {loaders} = do
     ops <- operations source
     Nothing <- pure (find (\op => isJust op.auth && isNothing auth) ops)
         | Just op => fail ("Missing authentication verifier for " ++ op.key)
-    bindings <- bindingsFor ops
+    bindings <- bindingsFor ops loaders
     Just name <- pure auth | Nothing => check `(respond (servePublic ~(bindings)))
     let verify = IVar EmptyFC name
     Just scheme <- authScheme ops | Nothing => fail ("Unused authentication verifier: " ++ show name)

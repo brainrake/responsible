@@ -62,12 +62,16 @@ audit = "audit-log" </> nat "id" </> "status" </> GET {name = "auditStatus"} tex
 auditStatus : Nat -> App e String
 auditStatus = pure . show
 
+failing "Unknown resource loader: loadAuditLogById"
+    auditAPI : Routing e => Application e
+    auditAPI = %runElab bindAPI `{audit} {loaders = [`{loadAuditLogById}]}
+
 failing "Expected loadAuditLogById : key -> App e row"
     loadAuditLogById : Nat -> Nat
     loadAuditLogById = S
 
     auditAPI : Routing e => Application e
-    auditAPI = %runElab bindAPI `{audit}
+    auditAPI = %runElab bindAPI `{audit} {loaders = [`{loadAuditLogById}]}
 
 namespace WrongKey
     loadAuditLogById : String -> App e Note
@@ -78,15 +82,35 @@ namespace WrongKey
 
     failing "Mismatch between"
         auditAPI : Routing e => Application e
-        auditAPI = %runElab bindAPI `{audit}
+        auditAPI = %runElab bindAPI `{audit} {loaders = [`{loadAuditLogById}]}
 
 namespace Other
+    export
     loadAuditLogById : Nat -> App e Note
     loadAuditLogById = pure . MkNote
 
 failing "Ambiguous resource loader: loadAuditLogById"
     auditAPI : Routing e => Application e
-    auditAPI = %runElab bindAPI `{audit}
+    auditAPI = %runElab bindAPI `{audit} {loaders = [`{loadAuditLogById}]}
+
+failing "Duplicate resource loader: loadAuditLogById"
+    auditAPI : Routing e => Application e
+    auditAPI = %runElab bindAPI `{audit} {loaders = [`{Other.loadAuditLogById}, `{WrongKey.loadAuditLogById}]}
+
+failing "Unused resource loader: Other.loadAuditLogById"
+    unused : Routing e => Application e
+    unused = %runElab bindAPI `{Examples.HelloAPI.endpoints} {loaders = [`{Other.loadAuditLogById}]}
+
+rawAudit : Routing e => Application e
+rawAudit = %runElab bindAPI `{audit}
+
+namespace Resolved
+    auditStatus : Context Note e => App e String
+    auditStatus = let MkNote n = context Note in pure ("note " ++ show n)
+
+    export
+    resolvedAudit : Routing e => Application e
+    resolvedAudit = %runElab bindAPI `{audit} {loaders = [`{Other.loadAuditLogById}]}
 
 verify : Exception Response e => String -> String -> App e (Maybe Principal)
 verify "alice" "p:ass" = pure (Just "alice")
@@ -121,7 +145,9 @@ namespace Server
     export
     runAPI : Routing e => Application e
     runAPI = %runElab bindAPI `{spec}
-        {auth = Just `{verify}}
+        { auth = Just `{verify}
+        , loaders = [`{loadHistoryByOwnerById}]
+        }
 
 public export
 tokenAPI : API
@@ -214,6 +240,10 @@ collision = "api" </>
 failing "Duplicate operation: getRecentPosts"
     %runElab deriveClient "Collision" `{Tests.API.collision}
 
+failing "Unused authentication verifier: verify"
+    unusedAuth : Routing e => Application e
+    unusedAuth = %runElab bindAPI `{audit} {auth = Just `{verify}}
+
 failing "Missing authentication verifier for writeNote"
     notesAPI : Routing e => Application e
     notesAPI = %runElab bindAPI `{Tests.API.spec}
@@ -266,6 +296,9 @@ apiTests = do
              check "missing required query field" 400 r.code
         , do Right r <- request client Get "/notes/search?term=x&term=y" | Left err => check "repeated query" "success" (show err)
              check "repeated required query field" 400 r.code
+        , do let req = requestFromTarget Get "/audit-log/42/status" [] ""
+             check "only registered loaders consume captures" ("42", "note 42")
+                   ((!(perform req rawAudit)).body, (!(perform req resolvedAudit)).body)
         , check "loader consumes only its key" "alice:42:latest"
                 (either show id !(notes.getHistoryByOwnerByIdByRev "alice" 42 "latest"))
         , do Right note <- notes.getNotesById 1 | Left err => check "lookup" "success" (show err)
