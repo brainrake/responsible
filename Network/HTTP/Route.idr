@@ -12,7 +12,6 @@ import Data.String
 public export
 data Route : Type where
 
-
 ||| A path miss or a method mismatch with the allowed methods.
 public export
 data NoRoute = MkNoRoute | WrongMethod (List Method)
@@ -27,17 +26,14 @@ mergeMiss MkNoRoute other = other
 mergeMiss other MkNoRoute = other
 mergeMiss (WrongMethod xs) (WrongMethod ys) = WrongMethod (xs ++ ys)
 
-
-public export
+export
 Exception NoRoute e => Semigroup (Application e) where
     a <+> b = catch a $ \first =>
         catch b $ \second => throw (mergeMiss first second)
 
-
-public export
+export
 Exception NoRoute e => Monoid (Application e) where
     neutral = throw MkNoRoute
-
 
 ||| Try routes in order until one handles the request.
 export
@@ -45,7 +41,6 @@ concat : Exception NoRoute e =>
     List (Application e) -> Application e
 concat apis =
     foldr (<+>) (throw MkNoRoute) apis
-
 
 ||| Turn unmatched paths into 404 and method mismatches into 405 with `Allow`.
 export
@@ -56,7 +51,6 @@ handleNoRoute api =
         WrongMethod ms => pure $ setResponseHeader
             ("Allow", joinBy ", " (nub (map show ms))) methodNotAllowed
 
-
 ||| Run a handler with the request and a fresh route state.
 export
 router :
@@ -66,7 +60,6 @@ router :
 router request api =
     newContext request $ new {tag=Route} "" $ handleNoRoute $ api
 
-
 ||| Read the current request.
 export
 getRequest : Context Request e =>
@@ -74,14 +67,12 @@ getRequest : Context Request e =>
 getRequest =
     getContext Request
 
-
 ||| Read the path prefix matched so far.
 export
 getRoute : State Route String e =>
     App e String
 getRoute =
     get Route
-
 
 -- Route state is shared by alternatives. Restore it before propagating a miss.
 within : Has [ State Route String, Exception NoRoute ] e =>
@@ -91,7 +82,6 @@ within previous part api = do
     catch api $ \miss => do
         put Route previous
         throw (the NoRoute miss)
-
 
 ||| Match a literal path segment and backtrack if the nested handler misses.
 export
@@ -105,13 +95,11 @@ route urlPart api = do
     | _ => throw MkNoRoute
     within route urlPart api
 
-
 ||| Try alternatives under a common literal path segment.
 export
 routes : Routing e => String -> List (Application e) -> Application e
 routes str as =
     route str $ concat as
-
 
 ||| Pass one raw path segment to a handler without percent-decoding it.
 export
@@ -124,7 +112,6 @@ param f = do
     let Right (param, len) = parse parser rest
     | _ => throw MkNoRoute
     within route param (f param)
-
 
 ||| Require an exact path and method match.
 export
@@ -139,14 +126,12 @@ method m api = do
     | _ => throw (WrongMethod [m])
     api
 
-
 ||| Match GET at the end of the path.
 export
 get : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
 get =
     method Get
-
 
 ||| Match POST at the end of the path.
 export
@@ -155,14 +140,12 @@ post : Has [Context Request, State Route String] e =>
 post =
     method Post
 
-
 ||| Match PUT at the end of the path.
 export
 put : Has [Context Request, State Route String] e =>
     Application e -> (Exception NoRoute e => Application e)
 put =
     method Put
-
 
 ||| Match DELETE at the end of the path.
 export

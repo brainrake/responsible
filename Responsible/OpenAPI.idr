@@ -5,7 +5,6 @@ import Data.List
 import Data.Maybe
 import Data.String
 
-
 param : String -> String -> Bool -> JSON -> JSON
 param location name required schema =
     JObject

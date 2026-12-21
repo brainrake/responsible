@@ -17,7 +17,6 @@ export
 maxBody : Int
 maxBody = 8388608
 
-
 -- Idris 0.8's Network.FFI adds a flags argument absent from idris_net.h.
 %foreign "C:idrnet_send_bytes, libidris2_support, idris_net.h"
 prim__sendBytes : Int -> Buffer -> Int -> PrimIO Int
@@ -43,7 +42,6 @@ sendAll sock text = do
             copyData buf n (size - n) rest 0
             write rest (size - n)
 
-
 fieldChar : Char -> Bool
 fieldChar c = c == '\t' || (c >= ' ' && ord c /= 127)
 
@@ -54,7 +52,6 @@ validHeader (k, v) = k /= "" && all token (unpack k) && all fieldChar (unpack v)
   where
     token : Char -> Bool
     token c = ord c < 128 && (isAlphaNum c || elem c (unpack "!#$%&'*+-.^_`|~"))
-
 
 contentLength : Headers -> Either String (Maybe Int)
 contentLength hs = do
@@ -74,7 +71,6 @@ contentLength hs = do
         else if next > maxBody then Left "HTTP body too large"
         else Right next
 
-
 -- Nothing means a close-delimited response. Requests never use this mode.
 Frame : Type -> Type
 Frame a = (Maybe Int, String -> a)
@@ -84,7 +80,6 @@ requestFrame text = do
     (MkRequest method path query hs _, _) <- parse parseRequest text
     len <- contentLength hs
     pure (Just (fromMaybe 0 len), MkRequest method path query hs)
-
 
 responseHead : Parser (Int, Headers)
 responseHead = do
@@ -109,7 +104,6 @@ responseFrame method text = do
     let empty = method == Head || code == 204 || code == 304
     pure (if empty then Just 0 else len, MkResponse code hs)
 
-
 -- Resume at most three bytes before the new data to catch split CRLFCRLF.
 headerEnd : Buffer -> Int -> Int -> IO (Maybe Int)
 headerEnd buf pos used = do
@@ -121,7 +115,6 @@ headerEnd buf pos used = do
             end <- getBits8 buf (pos + 3)
             if lf == 10 && cr == 13 && end == 10 then pure (Just (pos + 4))
               else headerEnd buf (pos + 1) used
-
 
 -- Some backends replace invalid sequences with U+FFFD. Only round-trip
 -- suspect strings so a literal replacement character remains valid input.
@@ -143,12 +136,10 @@ decode buf start count = do
             y <- getBits8 check i
             if x == y then verify check text (i + 1) else pure (Left "Invalid UTF-8")
 
-
 grow : Buffer -> Int -> Int -> IO (Maybe Buffer)
 grow buf needed limit = do
     size <- rawSize buf
     if needed <= size then pure (Just buf) else resizeBuffer buf (min limit (size * 2))
-
 
 receive : Socket -> (String -> Either String (Frame a)) -> IO (Either String a)
 receive sock frame = do
@@ -192,12 +183,10 @@ receive sock frame = do
                     Left err => pure (Left err)
                     Right info => bodyLoop chunk buf start (used + n) info
 
-
 ||| Read one bounded HTTP request using Content-Length for the body.
 export
 receiveRequest : Socket -> IO (Either String Request)
 receiveRequest sock = receive sock requestFrame
-
 
 ||| Send one HTTP request over IPv4 and close the connection.
 export
