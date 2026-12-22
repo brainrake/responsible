@@ -19,7 +19,6 @@ modules =
     Network.HTTP.Header,
     Network.HTTP.Method,
     Network.HTTP.Middleware,
-    Network.HTTP.Native,
     Network.HTTP.Request,
     Network.HTTP.Response,
     Network.HTTP.Route,
