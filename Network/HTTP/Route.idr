@@ -56,11 +56,6 @@ router :
     Application e
 router request api = newContext request $ new {tag=Route} "" $ handleNoRoute api
 
-||| Read the path prefix matched so far.
-export
-getRoute : State Route String e => App e String
-getRoute = get Route
-
 -- Route state is shared by alternatives. Restore it before propagating a miss.
 within : Has [State Route String, Exception NoRoute] e => String -> String -> Application e -> Application e
 within previous next api = do
@@ -73,7 +68,7 @@ within previous next api = do
 export
 route : Routing e => String -> Application e -> Application e
 route part api = do
-    previous <- getRoute
+    previous <- Control.App.get Route
     let next = previous ++ "/" ++ part
     let path = (context Request).path
     unless (path == next || isPrefixOf (next ++ "/") path) (throw MkNoRoute)
@@ -88,7 +83,7 @@ routes part apis = route part (concat apis)
 export
 param : Routing e => (String -> Application e) -> Application e
 param handler = do
-    previous <- getRoute
+    previous <- Control.App.get Route
     let path = (context Request).path
     let Just ('/', rest) = strUncons (strSubstr (strLength previous) (strLength path) path)
         | _ => throw MkNoRoute
@@ -98,37 +93,32 @@ param handler = do
 
 ||| Require an exact path and method match.
 export
-method : Has [Context Request, State Route String] e =>
-    Method -> Application e -> (Exception NoRoute e => Application e)
+method : Routing e => Method -> Application e -> Application e
 method m api = do
     let request = context Request
-    matched <- getRoute
+    matched <- Control.App.get Route
     unless (request.path == matched || (matched == "" && request.path == "/")) (throw MkNoRoute)
     unless (request.method == m) (throw (WrongMethod [m]))
     api
 
 ||| Match GET at the end of the path.
 export
-get : Has [Context Request, State Route String] e =>
-    Application e -> (Exception NoRoute e => Application e)
+get : Routing e => Application e -> Application e
 get = method Get
 
 ||| Match POST at the end of the path.
 export
-post : Has [Context Request, State Route String] e =>
-    Application e -> (Exception NoRoute e => Application e)
+post : Routing e => Application e -> Application e
 post = method Post
 
 ||| Match PUT at the end of the path.
 export
-put : Has [Context Request, State Route String] e =>
-    Application e -> (Exception NoRoute e => Application e)
+put : Routing e => Application e -> Application e
 put = method Put
 
 ||| Match DELETE at the end of the path.
 export
-delete : Has [Context Request, State Route String] e =>
-    Application e -> (Exception NoRoute e => Application e)
+delete : Routing e => Application e -> Application e
 delete = method Delete
 
 invalid : String -> Response

@@ -87,6 +87,7 @@ test("Node transport and CLI", { timeout: 30000 }, async (t) => {
     body: Readable.from([bytes.subarray(0, split), bytes.subarray(split)]),
   });
   assert.equal(response.status, 201);
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
   const body = await response.text();
   const { user } = JSON.parse(body);
   assert.equal(user.username, "café");

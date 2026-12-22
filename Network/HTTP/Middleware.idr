@@ -14,11 +14,6 @@ export
 respond : Application (Response :: e) -> Application e
 respond action = Control.App.handle action pure pure
 
-||| Wrap a handler with middleware, outermost first.
-export
-middlewares : List (a -> a) -> a -> a
-middlewares xs api = foldr apply api xs
-
 ||| Set or replace one response header.
 export
 header : Header -> Application e -> Application e
@@ -34,11 +29,7 @@ export
 allowOrigin : String -> Header
 allowOrigin origin = ("Access-Control-Allow-Origin", origin)
 
-||| An HTTP response raised as an application error.
-public export
-data HttpError = MkHttpError Response
-
-||| Raise a 502 Bad Gateway response.
+||| Set Access-Control-Allow-Origin to `*` on the response.
 export
-throwBadGateway : Exception HttpError e => App e r
-throwBadGateway = throw (MkHttpError badGateway)
+allowOriginAll : Application e -> Application e
+allowOriginAll = header (allowOrigin "*")

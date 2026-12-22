@@ -8,6 +8,12 @@ import Data.String
 
 %language ElabReflection
 
+0 Handling : List Error -> Type
+Handling = Has [ConduitEffects, Exception Response]
+
+0 SignedIn : List Error -> Type
+SignedIn = Has [Rendering, Context UserRow]
+
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
@@ -23,7 +29,7 @@ invalid = problem 422 "body"
 isBlank : String -> Bool
 isBlank s = trim s == ""
 
-saveUser : Has [ConduitEffects, Exception Response] e => UserRow -> Bool -> App e User
+saveUser : Handling e => UserRow -> Bool -> App e User
 saveUser u fresh = do
     db <- readDB
     let others = filter ((/= u.id) . UserRow.id) db.users
@@ -39,12 +45,12 @@ membership add key xs = if add then key :: delete key xs else delete key xs
 require : Exception Response e => Maybe a -> App e a
 require = maybe (throw notFound) pure
 
-findUser : Has [ConduitEffects, Exception Response] e => String -> App e UserRow
+findUser : Handling e => String -> App e UserRow
 findUser name = do
     db <- readDB
     require (byName db name)
 
-setFollowing : Has [Rendering, Context UserRow] e => Bool -> String -> App e Profile
+setFollowing : SignedIn e => Bool -> String -> App e Profile
 setFollowing add name = do
     target <- findUser name
     when (target.id == me.id) $ throw (invalid "Cannot follow yourself")
@@ -68,18 +74,18 @@ slugify id title =
 checkOwner : (Context UserRow e, Exception Response e) => Nat -> App e ()
 checkOwner authorId = when (me.id /= authorId) (throw forbidden)
 
-findArticle : Has [ConduitEffects, Exception Response] e => String -> App e ArticleRow
+findArticle : Handling e => String -> App e ArticleRow
 findArticle slug = do
     db <- readDB
     require (find ((== slug) . ArticleRow.slug) db.articles)
 
-findComment : Has [ConduitEffects, Exception Response] e => String -> Nat -> App e (ArticleRow, CommentRow)
+findComment : Handling e => String -> Nat -> App e (ArticleRow, CommentRow)
 findComment slug id = do
     article <- findArticle slug
     comment <- require (find ((== id) . CommentRow.id) article.comments)
     pure (article, comment)
 
-setFavorite : Has [Rendering, Context UserRow] e => Bool -> String -> App e Article
+setFavorite : SignedIn e => Bool -> String -> App e Article
 setFavorite add slug = do
     article <- findArticle slug
     let updated = { favorites $= membership add me.id } article
@@ -89,13 +95,13 @@ setFavorite add slug = do
 getHello : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 
-postUsers : Has [ConduitEffects, Exception Response] e => Registration -> App e User
+postUsers : Handling e => Registration -> App e User
 postUsers (MkRegistration name email password) = do
     id <- nextId <$> readDB
     let user = MkUser (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
     saveUser (MkUserRow id user [] (== password)) True
 
-postLogin : Has [ConduitEffects, Exception Response] e => Login -> App e User
+postLogin : Handling e => Login -> App e User
 postLogin (MkLogin email password) = do
     db <- readDB
     case find (\u => u.user.email == toLower (trim email) && u.accepts password) db.users of
@@ -105,7 +111,7 @@ postLogin (MkLogin email password) = do
 getUser : Context UserRow e => App e User
 getUser = pure me.user
 
-putUser : Has [ConduitEffects, Context UserRow, Exception Response] e => UserEdit -> App e User
+putUser : Has [Handling, Context UserRow] e => UserEdit -> App e User
 putUser (MkUserEdit name email password bio image) =
     saveUser
         ({ user->username := trim (fromMaybe me.user.username name)
@@ -119,7 +125,7 @@ putUser (MkUserEdit name email password bio image) =
 getProfilesByUsername : Rendering e => String -> App e Profile
 getProfilesByUsername name = toProfile <$> findUser name
 
-postFollow, deleteFollow : Has [Rendering, Context UserRow] e => String -> App e Profile
+postFollow, deleteFollow : SignedIn e => String -> App e Profile
 postFollow = setFollowing True
 deleteFollow = setFollowing False
 
@@ -137,12 +143,12 @@ getArticles (MkFilters tag author fan limit offset) = do
                          db.articles
     page limit offset matches
 
-getFeed : Has [Rendering, Context UserRow] e => Pagination -> App e ArticlePage
+getFeed : SignedIn e => Pagination -> App e ArticlePage
 getFeed (MkPagination limit offset) = do
     db <- readDB
     page limit offset (filter (\a => elem a.authorId me.follows) db.articles)
 
-publish : Has [Rendering, Context UserRow] e => Draft -> App e Article
+publish : SignedIn e => Draft -> App e Article
 publish draft = do
     content <- validateDraft draft
     time <- now
@@ -154,7 +160,7 @@ publish draft = do
 getArticlesBySlug : Rendering e => String -> App e Article
 getArticlesBySlug slug = findArticle slug >>= toArticle
 
-putArticlesBySlug : Has [Rendering, Context UserRow] e => String -> ArticleEdit -> App e Article
+putArticlesBySlug : SignedIn e => String -> ArticleEdit -> App e Article
 putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
     article <- findArticle slug
     checkOwner article.authorId
@@ -173,13 +179,13 @@ putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
     saveArticle updated
     toArticle updated
 
-deleteArticlesBySlug : Has [ConduitEffects, Context UserRow, Exception Response] e => String -> App e ()
+deleteArticlesBySlug : Has [Handling, Context UserRow] e => String -> App e ()
 deleteArticlesBySlug slug = do
     article <- findArticle slug
     checkOwner article.authorId
     removeArticle article
 
-postFavorite, deleteFavorite : Has [Rendering, Context UserRow] e => String -> App e Article
+postFavorite, deleteFavorite : SignedIn e => String -> App e Article
 postFavorite = setFavorite True
 deleteFavorite = setFavorite False
 
@@ -193,7 +199,7 @@ getCommentsById slug id = do
     (_, comment) <- findComment slug id
     toComment comment
 
-postComments : Has [Rendering, Context UserRow] e => String -> Message -> App e Comment
+postComments : SignedIn e => String -> Message -> App e Comment
 postComments slug (MkMessage body) = do
     article <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
@@ -203,7 +209,7 @@ postComments slug (MkMessage body) = do
     insertComment article c
     toComment c
 
-putCommentsById : Has [Rendering, Context UserRow] e => String -> Nat -> Message -> App e Comment
+putCommentsById : SignedIn e => String -> Nat -> Message -> App e Comment
 putCommentsById slug id (MkMessage body) = do
     (article, comment) <- findComment slug id
     checkOwner comment.authorId
@@ -216,7 +222,7 @@ putCommentsById slug id (MkMessage body) = do
     saveArticle ({ comments $= map (\x => if x.id == id then updated else x) } article)
     toComment updated
 
-deleteCommentsById : Has [ConduitEffects, Context UserRow, Exception Response] e => String -> Nat -> App e ()
+deleteCommentsById : Has [Handling, Context UserRow] e => String -> Nat -> App e ()
 deleteCommentsById slug id = do
     (article, comment) <- findComment slug id
     checkOwner comment.authorId
@@ -224,7 +230,7 @@ deleteCommentsById slug id = do
 
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = header (allowOrigin "*") $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
+api = allowOriginAll $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
 
 main : IO ()
 main = do

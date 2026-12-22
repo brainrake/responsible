@@ -1,14 +1,11 @@
 module Tests.Support
 
-import Network.HTTP.Route
-import Control.App.Log
+import Network.HTTP.Server
 import System
 
 ||| Run a request through the router and middleware without a socket.
 export
-perform : Request ->
-          (Has [Context Request, State Route String, Log] Init => Application (NoRoute :: Init)) ->
-          IO Response
+perform : Request -> ServerApp -> IO Response
 perform req api = Control.App.run (withLogger putStrLn (router req api))
 
 ||| Compare expected and actual values and print the test result.
