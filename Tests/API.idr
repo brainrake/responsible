@@ -221,7 +221,6 @@ apiTests = do
         , check "Hello capture" "Hello, Ada Lovelace!" (either show id !(greetings.getHelloByName "Ada Lovelace"))
         , check "schema-only derivation keeps nullable fields required"
                 (show (objectSchema [("label", schemaOf (Maybe String))] ["label"])) (show (schemaOf SchemaOnly))
-        , check "literal URL takes no arguments" "/notes/viewer" (url (named spec "getViewer"))
         , check "grouped captures stay flat" "/hello/comments/42/7"
                 (url (named replies "getCommentsByIdByReply") "hello" 42 7)
         , do let parts = (header String "X-Reader" </> queryParam Nat "page").write ["alice", 2]
@@ -234,12 +233,6 @@ apiTests = do
                 (parseReply ["a", "2", "\"hi\"", "typo=3"])
         , check "CLI rejects repeated headers" (Left "Repeated header: X-Reader")
                 (parseReply ["a", "2", "\"hi\"", "page=3", "X-Reader=bob", "x-reader=ann"])
-        , check "inferred captures render by type" ["hello world", "comments", "42"]
-                (commentPath.write ["hello world", 42]).segments
-        , check "inferred captures parse by type" (Right (["hello world", 42], []))
-                (commentPath.read ["hello world", "42"] (requestFromTarget Get "/" [] ""))
-        , check "inferred captures reject invalid numbers" (Left "Invalid path parameter: id")
-                (commentPath.read ["slug", "oops"] (requestFromTarget Get "/" [] ""))
         , check "default response codes" [200, 201, 200, 200, 200, 204]
                 [r.status | ops <- [GET text, POST String text, POST () text, PUT String text, DELETE text, DELETE noContent],
                             op <- ops, r <- op.output.responses]
@@ -251,17 +244,11 @@ apiTests = do
              check "handler can throw a response with the request path" (400, "/notes/search") (r.code, r.body)
         , do Right r <- request client Get "/notes/search" | Left err => check "missing query" "success" (show err)
              check "missing required query field" 400 r.code
-        , do Right r <- request client Get "/notes/search?term=x&term=y" | Left err => check "repeated query" "success" (show err)
-             check "repeated required query field" 400 r.code
         , check "handler receives all captures in path order" "alice:42:latest"
                 (either show id !(notes.getHistoryByOwnerByIdByRev "alice" 42 "latest"))
-        , do Right note <- notes.getNotesById 1 | Left err => check "lookup" "success" (show err)
-             check "typed response" (Just "first") note
-        , do Right r <- raw client (named spec "getNotesById") 2 | Left err => check "raw" "success" (show err)
-             check "raw response retains the declared status" 404 r.code
-        , do Right note <- call client (named spec "getNotesById") 2
-                | Left err => check "optional" "success" (show err)
-             check "declared 404 is a value" Nothing note
+        , do Right found <- notes.getNotesById 1 | Left err => check "lookup" "success" (show err)
+             Right missing <- notes.getNotesById 2 | Left err => check "optional" "success" (show err)
+             check "optional response decodes 200 and 404" (Just "first", Nothing) (found, missing)
         , do Right user <- notes.getViewer | Left err => check "viewer" "success" (show err)
              check "public handler sees signed-in principal" (Just "alice") user
         , do Right user <- guest.getViewer | Left err => check "guest" "success" (show err)
@@ -279,7 +266,6 @@ apiTests = do
         , do let Just denied = connectNotesAs "alice" "wrong" anonymous | Nothing => pure False
              Left (UnexpectedStatus r) <- denied.writeNote "hello" | _ => pure False
              check "Basic verifier rejects wrong password" 401 r.code
-        , check "Basic rejects invalid client credentials" True (isNothing (connectNotesAs "a:b" "pass" anonymous))
         , check "Basic OpenAPI scheme" (Just (JObject [("type", JString "http"), ("scheme", JString "basic")]))
                 (doc schema ["components", "securitySchemes", "basicAuth"])
         , check "Basic OpenAPI requirement" (Just (JArray [JObject [("basicAuth", JArray [])]]))

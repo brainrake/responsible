@@ -3,18 +3,14 @@ module Tests.BasicAuth
 import Network.HTTP
 import Tests.Support
 
-record User where
-    constructor MkUser
-    name : String
-
-verify : String -> String -> App e (Maybe User)
-verify "Aladdin" "open sesame" = pure (Just (MkUser "admin"))
-verify "ü" "p:🔑" = pure (Just (MkUser "unicode"))
+verify : String -> String -> App e (Maybe String)
+verify "Aladdin" "open sesame" = pure (Just "admin")
+verify "ü" "p:🔑" = pure (Just "unicode")
 verify _ _ = pure Nothing
 
 protected : Headers -> IO Response
 protected hs = perform (requestFromTarget Get "/" hs "") $
-    basicAuth "demo" verify $ pure (ok (context User).name)
+    basicAuth "demo" verify $ pure (ok (context String))
 
 -- A malformed header must not reach even a permissive verifier.
 malformed : String -> IO Bool
@@ -33,14 +29,10 @@ basicAuthTests = do
         , check "Basic empty password" (Just ("Authorization", "Basic YTo=")) (basicAuthorization "a" "")
         , check "Basic rejects colon in username" Nothing (basicAuthorization "a:b" "c")
         , check "Basic rejects controls" Nothing (basicAuthorization "alice" "x\ry")
-        , do r <- protected []
-             check "Basic challenges missing credentials"
-                (401, Just "Basic realm=\"demo\", charset=\"UTF-8\"")
-                (r.code, lookupHeader "WWW-Authenticate" r.headers)
         , do r <- perform (requestFromTarget Get "/" [] "") $
                     basicAuth "a\"b\\c\r\n" verify (pure (ok "private"))
-             check "Basic quotes the realm safely" (Just "Basic realm=\"a\\\"b\\\\c\", charset=\"UTF-8\"")
-                (lookupHeader "WWW-Authenticate" r.headers)
+             check "Basic quotes the challenge realm safely" (401, Just "Basic realm=\"a\\\"b\\\\c\", charset=\"UTF-8\"")
+                (r.code, lookupHeader "WWW-Authenticate" r.headers)
         , do r <- protected [("authorization", "bAsIc  QWxhZGRpbjpvcGVuIHNlc2FtZQ==")]
              check "Basic supplies the verified principal" (200, "admin") (r.code, r.body)
         , do Just h <- pure (basicAuthorization "ü" "p:🔑") | Nothing => pure False

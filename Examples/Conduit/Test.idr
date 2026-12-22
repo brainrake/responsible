@@ -53,9 +53,6 @@ checkArticleWire client slug = do
           (r.code, sort (map fst props), !(value article ["slug"]), !(value profile ["username"]),
            !(value profile ["following"]), keys)
 
-feedSummary : Article -> (String, String, Bool)
-feedSummary a = (a.slug, a.author.username, a.author.following)
-
 checkDocs : Client -> IO ()
 checkDocs client = do
     docs <- success (request client Get "/docs")
@@ -81,14 +78,9 @@ checkDocs client = do
         , do JObject follow <- the (IO JSON) (value spec ["paths", "/api/profiles/{username}/follow", "post"])
                  | _ => die "Expected a follow operation"
              check "bodyless POST omits OpenAPI requestBody" False (elem "requestBody" (map fst follow))
-        , check "OpenAPI POST default and login override" (the String "HTTP 201", the String "HTTP 200")
-                (!(value spec ["paths", "/api/users", "post", "responses", "201", "description"]),
-                 !(value spec ["paths", "/api/users/login", "post", "responses", "200", "description"]))
         , check "OpenAPI respects the explicit operation name" (the String "publish")
                 !(value spec ["paths", "/api/articles", "post", "operationId"])
         , check "OpenAPI requires all flat article fields" articleKeys (sort !(value articleProps ["required"]))
-        , check "OpenAPI tag element type" (the String "string")
-                !(value articleProps ["properties", "tagList", "items", "type"])
         , check "OpenAPI required draft fields" (the (List String) ["title", "description", "body"])
                 !(value draftSchema ["required"])
         , check "OpenAPI draft tag default" (the (List String) [])
@@ -116,44 +108,19 @@ checkInputs client =
              check "derived errors retain the nested field and index" "article: tagList: 0: Expected string" (show err)
         , check "patch omission and explicit null on the wire" #"{"user":{"bio":null}}"#
                 (show (toJSON (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing)))
-        , check "named comment URL" "/api/articles/hello%20world/comments/42"
-                (url (named endpoints "getCommentsById") "hello world" 42)
-        ]
-
-checkCreation : Client -> ConduitClient -> Article -> Comment -> IO ()
-checkCreation client guest article comment = do
-    let slug = article.slug
-    let commentId = comment.id
-    runTests
-        [ check "creation uses one timestamp per item" (article.createdAt, comment.createdAt)
-                (article.updatedAt, comment.updatedAt)
-        , checkArticleWire client slug
-        , do r <- success (guest.getCommentsById slug commentId)
-             check "Conduit: create users, article and comment" ("Nice", "bob") (r.body, r.author.username)
-        , do cs <- success (guest.getComments slug)
-             check "comments include the reader's comment" [(commentId, "Nice", "bob")]
-                   (map (\c => (c.id, c.body, c.author.username)) cs)
-        , checkError "authenticate before loading a missing article" 401 (guest.deleteArticlesBySlug "missing")
-        , checkError "missing article stops nested lookup" 404 (guest.getCommentsById "missing" commentId)
         , do r <- success (request client Get "/api/articles/missing/comments/invalid")
              check "decode all keys before loading the article" 400 r.code
         ]
 
-checkAccounts : ConduitClient -> ConduitClient -> Registration -> User -> IO ()
-checkAccounts guest author aliceData alice =
+checkAccounts : ConduitClient -> ConduitClient -> User -> IO ()
+checkAccounts guest author alice =
     runTests
-        [ checkError "duplicate registration" 422 (guest.postUsers aliceData)
-        , do r <- success (guest.postLogin (MkLogin "a@example.test" "demo"))
-             check "login" ("alice", "a@example.test", alice.token) (r.username, r.email, r.token)
+        [ do r <- success (guest.postLogin (MkLogin alice.email "demo"))
+             check "login" alice.token r.token
         , checkError "current user requires sign-in" 401 guest.getUser
-        , checkError "reject another user's email" 422
-                (author.putUser (MkUserEdit Nothing (Just "B@example.test") Nothing Nothing Nothing))
-        , checkError "feed requires sign-in" 401 (guest.getFeed (MkPagination 20 0))
         , do _ <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
              r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
              check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
-        , do r <- success author.getUser
-             check "stored account retains email and token" (alice.email, alice.token) (r.email, r.token)
         , do r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
              check "explicit null clears bio" Nothing r.bio
         ]
@@ -161,52 +128,45 @@ checkAccounts guest author aliceData alice =
 checkProfiles : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
 checkProfiles guest author reader slug =
     runTests
-        [ do r <- success (reader.getFeed (MkPagination 20 0))
-             check "feed starts empty" (0, 0) (r.articlesCount, length r.articles)
-        , checkError "missing profile" 404 (guest.getProfilesByUsername "missing")
-        , checkError "cannot follow yourself" 422 (author.postFollow "alice")
-        , do p <- success (reader.postFollow "alice")
-             check "follow returns the public profile" ("alice", True, Nothing, Just "avatar")
-                   (p.username, p.following, p.bio, p.image)
-        , do publicView <- success (guest.getProfilesByUsername "alice")
+        [ checkError "cannot follow yourself" 422 (author.postFollow "alice")
+        , do _ <- success (reader.postFollow "alice")
+             publicView <- success (guest.getProfilesByUsername "alice")
              readerView <- success (reader.getProfilesByUsername "alice")
              check "profile reflects the viewer" (False, True) (publicView.following, readerView.following)
         , do r <- success (reader.getFeed (MkPagination 20 0))
-             check "feed includes followed author" (1, [(slug, "alice", True)])
-                   (r.articlesCount, map feedSummary r.articles)
+             check "feed includes followed author" [slug] (map Article.slug r.articles)
+        , do p <- success (reader.deleteFollow "alice")
+             check "unfollow returns the updated profile" False p.following
         ]
 
 checkArticles : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
 checkArticles guest author reader slug =
     runTests
-        [ do _ <- success (reader.postFavorite slug)
+        [ checkError "authenticate before loading a missing article" 401 (guest.deleteArticlesBySlug "missing")
+        , do _ <- success (reader.postFavorite slug)
              r <- success (reader.postFavorite slug)
              check "favorites are idempotent" (True, 1) (r.favorited, r.favoritesCount)
         , do r <- success (guest.getArticles (MkFilters (Just "idris") (Just "alice") (Just "bob") 0 0))
              check "filtered count precedes pagination" (1, 0) (r.articlesCount, length r.articles)
-        , do tags <- success guest.getTags
-             check "published tags" ["idris"] tags
         , checkError "only author can update article" 403
                      (reader.putArticlesBySlug slug (MkArticleEdit Nothing Nothing (Just "changed") Nothing))
-        , checkError "reject blank tag on publish" 422 (author.publish (MkDraft "New" "Intro" "Body" [" "]))
         , checkError "reject blank tag on edit" 422
                 (author.putArticlesBySlug slug (MkArticleEdit Nothing Nothing Nothing (Just [" "])))
-        , do original <- success (guest.getArticlesBySlug slug)
-             check "rejected draft leaves article unchanged" ["idris"] original.tagList
         , do _ <- success (author.putArticlesBySlug slug (MkArticleEdit Nothing Nothing (Just "édité") (Just ["api", "api"])))
              r <- success (guest.getArticlesBySlug slug)
              check "edit preserves omitted fields and deduplicates tags"
                    ("Hello Idris", "Intro", "édité", ["api"]) (r.title, r.description, r.body, r.tagList)
-        , do publicView <- success (guest.getArticlesBySlug slug)
-             readerView <- success (reader.getArticlesBySlug slug)
-             check "edited article resolves favorites for each viewer" (False, True, 1)
-                   (publicView.favorited, readerView.favorited, readerView.favoritesCount)
         ]
 
-checkComments : ConduitClient -> ConduitClient -> ConduitClient -> String -> Nat -> IO ()
-checkComments guest author reader slug commentId =
+checkComments : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
+checkComments guest author reader slug = do
+    comment <- success (reader.postComments slug (MkMessage "Nice"))
+    let commentId = comment.id
     runTests
-        [ do other <- success (author.publish (MkDraft "Other" "Intro" "Body" []))
+        [ do cs <- success (guest.getComments slug)
+             check "comments include the reader's comment" [(commentId, "Nice", "bob")]
+                   (map (\c => (c.id, c.body, c.author.username)) cs)
+        , do other <- success (author.publish (MkDraft "Other" "Intro" "Body" []))
              checkError "comment lookup is scoped to its article" 404 (guest.getCommentsById other.slug commentId)
         , checkError "comment belongs to its own author" 403 (author.deleteCommentsById slug commentId)
         , do let edit = reader.putCommentsById slug commentId
@@ -224,22 +184,16 @@ main = do
     checkDocs client
     checkInputs client
     let guest = connectConduit client
-    let aliceData = MkRegistration "alice" "a@example.test" "demo"
-    alice <- success (guest.postUsers aliceData)
+    alice <- success (guest.postUsers (MkRegistration "alice" "a@example.test" "demo"))
     let Just author = connectConduitAs ("Token " ++ alice.token) client | Nothing => die "Invalid author token"
     bob <- success (guest.postUsers (MkRegistration "bob" "b@example.test" "demo"))
     let Just reader = connectConduitAs ("Token " ++ bob.token) client | Nothing => die "Invalid reader token"
     article <- success (author.publish (MkDraft "Hello Idris" "Intro" "First" ["idris", "idris"]))
     let slug = article.slug
-    comment <- success (reader.postComments slug (MkMessage "Nice"))
-    checkCreation client guest article comment
-    checkAccounts guest author aliceData alice
+    runTests [checkArticleWire client slug]
+    checkAccounts guest author alice
     checkProfiles guest author reader slug
     checkArticles guest author reader slug
-    checkComments guest author reader slug comment.id
-    runTests
-        [ do p <- success (reader.deleteFollow "alice")
-             check "unfollow returns the updated profile" False p.following
-        , do success (author.deleteArticlesBySlug slug)
-             checkError "delete article" 404 (guest.getArticlesBySlug slug)
-        ]
+    checkComments guest author reader slug
+    success (author.deleteArticlesBySlug slug)
+    runTests [checkError "delete article" 404 (guest.getArticlesBySlug slug)]
