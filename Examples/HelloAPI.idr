@@ -13,16 +13,16 @@ endpoints = "hello" </> do
     "post-here" </> POST {name = "postHere"} () text
     str "name" </> GET text
 
-server : ServerSpec
-server = Public "Hello" `{endpoints}
-
-%runElab declareAPI server
-
+getHello, postHere : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 postHere = getHello
+
+getHelloByName : String -> App e String
 getHelloByName name = pure ("Hello, " ++ name ++ "!")
 
-%runElab exportAPI "api" server
+export
+api : Routing e => Application e
+api = %runElab bindAPI `{endpoints}
 
 main : IO ()
 main = devServer "Hello" endpoints api

@@ -2,7 +2,11 @@ module Network.HTTP.Transport
 
 import Network.Address
 import Network.HTTP.Types
-import Network.HTTP.Wire
+
+-- Node runs each Idris handler synchronously on the event loop.
+export
+newLock : IO (Maybe (IO (), IO ()))
+newLock = pure Nothing
 
 %foreign """
     node:lambda:(host, port, limit, handle) => {
@@ -27,6 +31,7 @@ import Network.HTTP.Wire
           handle(req.method)(req.url)(req.rawHeaders)(body)(res)();
         });
       });
+      server.setTimeout(5000);
       let next = Number(port);
       server.on('error', err => {
         if (err.code !== 'EADDRINUSE' || next >= Number(port) + 10 || next >= 65535) throw err;

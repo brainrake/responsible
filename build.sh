@@ -1,14 +1,23 @@
 #!/bin/sh
 set -eu
-[ "$#" -gt 0 ] || exec idris2 --build responsible.ipkg
 
-cg=$1
+cg=${1:-chez}
+root=$PWD/build
+case "$cg" in
+    chez|chez-sep|--prepare) build=$root;      sources="native chez" ;;
+    refc)                    build=$root/refc; sources="native refc" ;;
+    node)                    build=$root/node; sources=node ;;
+    *) echo "Unsupported backend: $cg" >&2; exit 1 ;;
+esac
+
+# Refresh only sources, preserving timestamps for incremental compilation.
+rm -rf "$build/src"
+mkdir -p "$build/src"
+cp -Rp [A-Z]*/ *.idr "$build/src/"
+for src in $sources; do cp -Rp backends/"$src"/* "$build/src/"; done
+
+[ "$cg" != --prepare ] || exit 0
+[ "$#" -gt 0 ] || exec idris2 --build responsible.ipkg
 shift
-root=$PWD
-if [ "$cg" = node ]; then
-    mkdir -p build/node/src
-    cd build/node/src
-    # Link the Node transport first, then fill in the shared modules.
-    cp -Rsn "$root"/backends/node/* "$root"/[A-Z]*/ "$root"/*.idr .
-fi
-exec idris2 --cg "$cg" --build-dir "$root/build/$cg" --output-dir "$root/build/exec" -p contrib -p network "$@"
+cd "$build/src"
+exec idris2 --cg "$cg" --build-dir "$build" --output-dir "$root/exec" -p contrib -p network "$@"

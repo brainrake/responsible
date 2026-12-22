@@ -15,12 +15,10 @@ interface Encode a where
     contentType : a -> String
     contentType _ = "text/plain; charset=utf-8"
 
-
 export
 Encode JSON where
     encode = show
     contentType _ = "application/json"
-
 
 export
 Encode String where
@@ -34,12 +32,10 @@ record Response where
     headers : Headers
     body : String
 
-
 ||| HTTP version used for serialized responses.
-public export
+export
 httpVersion : String
 httpVersion = "HTTP/1.1"
-
 
 statusLine : Int -> String
 statusLine code =
@@ -61,7 +57,6 @@ statusLine code =
     reason 502 = "Bad Gateway"
     reason _ = ""
 
-
 ||| Set the UTF-8 byte length or strip the body for 1xx, 204 and 304.
 export
 prepareResponse : Response -> Response
@@ -73,7 +68,6 @@ prepareResponse r =
     else
         { headers $= setHeader ("Content-Length", show (stringByteLength r.body)) } r
 
-
 ||| Serialize a complete HTTP/1.1 response.
 export
 encodeResponse : Response -> String
@@ -81,63 +75,48 @@ encodeResponse response =
     let r = prepareResponse response in
     statusLine r.code ++ encodeHeaders r.headers ++ "\r\n" ++ r.body
 
-
 encoded : Encode a => Int -> a -> Response
 encoded code val = MkResponse code [("Content-Type", contentType val)] (encode val)
-
 
 ||| Return 200 OK with an encoded body.
 export
 ok : Encode a => a -> Response
 ok = encoded 200
 
-
 ||| Return 201 Created with an encoded body.
 export
 created : Encode a => a -> Response
 created = encoded 201
 
-
 ||| Return 204 No Content.
 export
 noContent : Response
-noContent =
-    MkResponse 204 [] ""
-
+noContent = MkResponse 204 [] ""
 
 ||| Return 400 Bad Request with an encoded body.
 export
 badRequest : Encode a => a -> Response
 badRequest = encoded 400
 
-
 ||| Return 401 Unauthorized.
 export
 unauthorized : Response
-unauthorized =
-    MkResponse 401 [] ""
-
+unauthorized = MkResponse 401 [] ""
 
 ||| Return 403 Forbidden.
 export
 forbidden : Response
-forbidden =
-    MkResponse 403 [] ""
-
+forbidden = MkResponse 403 [] ""
 
 ||| Return 404 Not Found.
 export
 notFound : Response
-notFound =
-    MkResponse 404 [] ""
-
+notFound = MkResponse 404 [] ""
 
 ||| Return 405 Method Not Allowed.
 export
 methodNotAllowed : Response
-methodNotAllowed =
-    MkResponse 405 [] ""
-
+methodNotAllowed = MkResponse 405 [] ""
 
 ||| Return 415 Unsupported Media Type.
 export
@@ -147,26 +126,19 @@ unsupportedMediaType = MkResponse 415 [] ""
 ||| Return 500 Internal Server Error.
 export
 serverError : Response
-serverError =
-    MkResponse 500 [] ""
-
+serverError = MkResponse 500 [] ""
 
 ||| Return 502 Bad Gateway.
 export
 badGateway : Response
-badGateway =
-    MkResponse 502 [] ""
-
+badGateway = MkResponse 502 [] ""
 
 ||| Set or replace a response header by name.
 export
 setResponseHeader : Header -> Response -> Response
-setResponseHeader header =
-    { headers $= setHeader header }
-
+setResponseHeader h = { headers $= setHeader h }
 
 ||| Apply multiple response headers, preferring earlier entries.
 export
 setResponseHeaders : Headers -> Response -> Response
-setResponseHeaders headers =
-    { headers $= \hs => foldr setHeader hs headers  }
+setResponseHeaders hs response = foldr setResponseHeader response hs

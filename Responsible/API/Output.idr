@@ -56,7 +56,7 @@ noContent : Int -> Output ()
 noContent _ = empty 204
 
 ||| Check whether an output declares a status code.
-public export
+export
 accepts : Output a -> Int -> Bool
 accepts out n = any (\r => r.status == n) out.responses
 

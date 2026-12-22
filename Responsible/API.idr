@@ -1,6 +1,7 @@
 ||| Describe typed endpoints and render their URLs without a client or server.
 module Responsible.API
 
+import public Responsible.API.Auth
 import public Responsible.API.Input
 import public Responsible.API.Output
 import public Data.So
@@ -11,7 +12,7 @@ import Language.Reflection
 
 %language ElabReflection
 
-||| A named operation with typed inputs, outputs and an authentication flag.
+||| A named operation with typed inputs, outputs and optional authentication.
 public export
 record Endpoint where
     constructor EndpointDef
@@ -21,7 +22,12 @@ record Endpoint where
     result : Type
     input : Input args
     output : Output result
-    protected : Bool
+    auth : Maybe AuthScheme
+
+||| Whether the handler requires a verified principal.
+public export
+protected : Endpoint -> Bool
+protected op = isJust op.auth
 
 ||| An ordered list of endpoints shared by server, client and documentation.
 public export
@@ -74,8 +80,8 @@ data RequestBody : Type -> Type where
 ||| Define an operation, optionally overriding its derived name with `{name = "..."}`.
 public export
 endpoint : {b : Type} -> {default "" name : String} -> Method -> (a : Type) -> RequestBody a => Output b -> API
-endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb [] b blank output False]
-endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb [a] b (jsonBody a) output False]
+endpoint {b} {name} verb () @{NoBody} output = [EndpointDef name verb [] b blank output Nothing]
+endpoint {b} {name} verb a @{AsJSON} output = [EndpointDef name verb [a] b (jsonBody a) output Nothing]
 
 ||| End a bodyless route with a response, defaulting to 200.
 public export
@@ -124,23 +130,18 @@ public export
     prepend (EndpointDef n m r b input output auth) =
         EndpointDef n m (l ++ r) b (pair part input) output auth
 
-||| Require a principal for a single operation or a group of routes.
+||| Require a principal verified with the given authentication scheme.
 public export
-authenticated : Routes a => List a -> API
-authenticated groups = map (\op => { protected := True } op) (routes groups)
+authenticated : Routes a => AuthScheme -> List a -> API
+authenticated scheme groups = map (\op => { auth := Just scheme } op) (routes groups)
 
-||| Resolve an operation name at compile time, leaving only an indexed lookup.
+||| Resolve an operation name at compile time.
 %macro
 export
 named : API -> String -> Elab Endpoint
-named api key = do
-    ref <- quote api
-    pos <- position 0 api
-    check `(Data.List.head (drop ~(pos) ~(ref)) @{IsNonEmpty})
-  where
-    position : Nat -> API -> Elab TTImp
-    position i [] = fail ("Unknown operation: " ++ key)
-    position i (op :: rest) = if operationName op == key then quote i else position (S i) rest
+named api key = case lookup api key of
+    Nothing => fail ("Unknown operation: " ++ key)
+    Just op => pure op
 
 ||| Render the path and query components of a request.
 export

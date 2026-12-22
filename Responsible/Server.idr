@@ -3,7 +3,6 @@ module Responsible.Server
 import public Responsible.API
 import Responsible.OpenAPI
 import public Network.HTTP.Server
-import Data.Maybe
 
 applyArgs : Function xs b -> HList xs -> b
 applyArgs f [] = f
@@ -11,17 +10,10 @@ applyArgs f (x :: rest) = applyArgs (f x) rest
 
 ||| Every handler sees the optional principal; protected handlers also get the principal.
 public export
-0 Handler : Type -> List Error -> (op : Endpoint) -> {default op.args args : List Type} -> Type
-Handler principal e op {args} = if op.protected
-    then (Has [Context (Maybe principal), Context principal] e => Function args (App e op.result))
-    else (Context (Maybe principal) e => Function args (App e op.result))
-
-||| Run a resource loader and supply its result to the nested handler.
-export
-resolve : App e a -> (Context a e => App e b) -> App e b
-resolve fetch k = do
-    row <- fetch
-    newContext row k
+0 Handler : Type -> List Error -> Endpoint -> Type
+Handler principal e op = if protected op
+    then (Has [Context (Maybe principal), Context principal] e => Function op.args (App e op.result))
+    else (Context (Maybe principal) e => Function op.args (App e op.result))
 
 ||| An endpoint paired with a handler of the required type.
 public export
@@ -30,25 +22,33 @@ record Binding (principal : Type) (e : List Error) where
     op : Endpoint
     handler : Handler principal e op
 
-invoke : {principal : Type} -> Maybe principal -> (op : Endpoint) ->
-         Handler principal e op -> HList op.args -> Application e
-invoke user (EndpointDef n m xs b input out False) handler args = newContext user $ do
+runHandler : Context Request e => Input xs -> Output a -> Function xs (App e a) -> List String -> Application e
+runHandler input out handler captures = do
+    let req = context Request
+    let False = any hasBody input.parts && not (acceptsJSON req.headers)
+        | True => pure unsupportedMediaType
+    let Right (args, []) = input.read captures req
+        | Left msg => pure (badRequest (JObject [("error", JString msg)]))
+        | Right _ => pure serverError
     result <- applyArgs handler args
     pure (out.encode result)
-invoke Nothing (EndpointDef _ _ _ _ _ _ True) _ _ = pure unauthorized
-invoke (Just user) (EndpointDef n m xs b input out True) handler args =
-    newContext (Just user) $ newContext user $ do
-        result <- applyArgs handler args
-        pure (out.encode result)
+  where
+    hasBody : Part -> Bool
+    hasBody (Body _) = True
+    hasBody _ = False
 
-hasBody : Part -> Bool
-hasBody (Body _) = True
-hasBody _ = False
+invoke : {principal : Type} -> Context Request e => Maybe principal -> (op : Endpoint) ->
+         Handler principal e op -> List String -> Application e
+invoke user (EndpointDef _ _ _ _ input out Nothing) handler captures =
+    newContext user $ runHandler input out handler captures
+invoke Nothing (EndpointDef _ _ _ _ _ _ (Just scheme)) _ _ = pure (challenge scheme)
+invoke (Just user) (EndpointDef _ _ _ _ input out (Just _)) handler captures =
+    newContext (Just user) $ newContext user $ runHandler input out handler captures
 
-||| Dispatch in order, rejecting anonymous requests to protected endpoints.
+||| Resolve the principal only after a route and method match.
 export
-serve : {principal : Type} -> Routing e => Maybe principal -> List (Binding principal e) -> Application e
-serve user bindings = Network.HTTP.Route.concat (map dispatch bindings)
+serveWith : {principal : Type} -> Routing e => App e (Maybe principal) -> List (Binding principal e) -> Application e
+serveWith authenticate bindings = Network.HTTP.Route.concat (map dispatch bindings)
   where
     dispatch : Binding principal e -> Application e
     dispatch (Bind op handler) = walk op.input.parts []
@@ -58,14 +58,13 @@ serve user bindings = Network.HTTP.Route.concat (map dispatch bindings)
         walk (PathParam _ _ :: rest) captures = param $ \x => walk rest (decodeSegment x :: captures)
         walk (_ :: rest) captures = walk rest captures
         walk [] captures = method op.verb $ do
-            req <- getRequest
-            let False = op.protected && isNothing user | True => pure unauthorized
-            let False = any hasBody op.input.parts && not (acceptsJSON req.headers)
-                | True => pure unsupportedMediaType
-            let Right (args, []) = op.input.read (reverse captures) req
-                | Left msg => pure (badRequest (JObject [("error", JString msg)]))
-                | Right _ => pure serverError
-            invoke user op handler args
+            user <- authenticate
+            invoke user op handler (reverse captures)
+
+||| Dispatch with an already resolved principal.
+export
+serve : {principal : Type} -> Routing e => Maybe principal -> List (Binding principal e) -> Application e
+serve user = serveWith (pure user)
 
 ||| Serve public handlers without a principal.
 export
@@ -117,9 +116,7 @@ withDocs spec app = Network.HTTP.Route.concat
 ||| Run a local development server with Swagger UI and generated OpenAPI docs.
 export
 devServer : {default "127.0.0.1:8000" addr : NetworkAddress} -> {default "1.0" version : String} ->
-            String -> API ->
-            (forall e. Has [Context Request, State Route String, CanIO, Log] e => Application (NoRoute :: e)) ->
-            IO ()
+            String -> API -> ServerApp -> IO ()
 devServer {addr} {version} title endpoints app =
     let spec = openAPI title version endpoints in
     run $ listen addr (withDocs spec app)

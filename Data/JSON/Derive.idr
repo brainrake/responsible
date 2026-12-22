@@ -52,10 +52,8 @@ record Property where
     emit : TTImp
     read : TTImp
 
-
 list : List TTImp -> TTImp
 list = foldr (\x, xs => app `((::)) [x, xs]) `([])
-
 
 defaults : List JSONOption -> List (String, TTImp)
 defaults = mapMaybe (\case DefaultFor k x => Just (k, x); _ => Nothing)
@@ -77,7 +75,6 @@ property opts key ty =
     omit : JSONOption -> Bool
     omit OmitNothing = True
     omit _ = False
-
 
 derive : Bool -> List JSONOption -> Name -> Elab ()
 derive codecs opts source = do

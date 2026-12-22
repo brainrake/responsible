@@ -1,11 +1,14 @@
 module Network.HTTP.Transport
 
 import Network.Address
+import public Network.HTTP.Runtime
 import Network.HTTP.Types
 import Network.HTTP.Wire
 import Network.Socket.Raw
+import System
+import System.File
 
-||| Serve one HTTP request per connection using native sockets.
+||| Serve one HTTP request per connection using the native runtime.
 export
 serve : NetworkAddress -> (Request -> IO Response) -> IO ()
 serve (host, port) app = start port
@@ -20,13 +23,14 @@ serve (host, port) app = start port
             | Left err => putStrLn err
         putStrLn $ show addr ++ " " ++ req.path ++ " " ++ show req.method ++ " " ++ show response.code
 
-    loop : Socket -> IO ()
-    loop server = do
-        Right (sock, addr) <- accept server
-            | Left err => putStrLn ("Error accepting socket: " ++ show err)
+    serveOne : Socket -> IO ()
+    serveOne server = do
+        Right (sock, addr) <- acceptClient server
+            | Left err => do
+                putStrLn ("Error accepting socket: " ++ show err)
+                usleep 100000
         handle sock addr
         close sock
-        loop server
 
     start : Int -> IO ()
     start candidate = do
@@ -43,5 +47,6 @@ serve (host, port) app = start port
                 putStrLn ("Error listening on socket. errno=" ++ show err)
         bound <- getSockPort sock
         putStrLn $ "Listening on http://" ++ show host ++ ":" ++ show bound ++ "/"
-        loop sock
+        fflush stdout
+        runWorkers (serveOne sock)
         close sock

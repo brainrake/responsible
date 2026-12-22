@@ -15,7 +15,6 @@ data Method
     | Trace
     | Other String
 
-
 public export
 Show Method where
     show Get = "GET"
@@ -28,11 +27,9 @@ Show Method where
     show Trace = "TRACE"
     show (Other str) = str
 
-
 export
 Eq Method where
     x == y = show x == show y
-
 
 ||| Recognize standard uppercase method names.
 export
@@ -48,7 +45,6 @@ methodFromString str =
         "OPTIONS" => Options
         "TRACE" => Trace
         _ => Other str
-
 
 ||| Parse an alphanumeric method and its following whitespace.
 export

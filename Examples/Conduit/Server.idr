@@ -8,6 +8,12 @@ import Data.String
 
 %language ElabReflection
 
+0 Handling : List Error -> Type
+Handling = Has [ConduitEffects, Exception Response]
+
+0 SignedIn : List Error -> Type
+SignedIn = Has [Rendering, Context UserRow]
+
 wrap : ToJSON a => String -> a -> JSON
 wrap key value = JObject [(key, toJSON value)]
 
@@ -23,10 +29,10 @@ invalid = problem 422 "body"
 isBlank : String -> Bool
 isBlank s = trim s == ""
 
-saveUser : Has [ConduitEffects, Exception Response] e => UserRow -> Bool -> App e User
+saveUser : Handling e => UserRow -> Bool -> App e User
 saveUser u fresh = do
     db <- readDB
-    let others = filter ((/= u.uid) . uid) db.users
+    let others = filter ((/= u.id) . UserRow.id) db.users
     when (isBlank u.user.username || isBlank u.user.email || u.accepts "") $ throw (invalid "Required fields cannot be empty")
     when (any (\other => other.user.username == u.user.username) others) $ throw (problem 422 "username" "has already been taken")
     when (any (\other => other.user.email == u.user.email) others) $ throw (problem 422 "email" "has already been taken")
@@ -36,14 +42,20 @@ saveUser u fresh = do
 membership : Bool -> Nat -> List Nat -> List Nat
 membership add key xs = if add then key :: delete key xs else delete key xs
 
-target : Context ProfileRow e => ProfileRow
-target = context ProfileRow
+require : Exception Response e => Maybe a -> App e a
+require = maybe (throw notFound) pure
 
-setFollowing : Has [ConduitEffects, Context UserRow, Context ProfileRow, Exception Response] e => Bool -> App e Profile
-setFollowing add = do
-    when (target.userId == me.uid) $ throw (invalid "Cannot follow yourself")
-    replaceUser ({ follows $= membership add target.userId } me)
-    pure ({ following := add } target.profile)
+findUser : Handling e => String -> App e UserRow
+findUser name = do
+    db <- readDB
+    require (byName db name)
+
+setFollowing : SignedIn e => Bool -> String -> App e Profile
+setFollowing add name = do
+    target <- findUser name
+    when (target.id == me.id) $ throw (invalid "Cannot follow yourself")
+    replaceUser ({ follows $= membership add target.id } me)
+    pure ({ following := add } (toProfile target))
 
 validateDraft : Exception Response e => Draft -> App e Draft
 validateDraft draft = do
@@ -52,48 +64,54 @@ validateDraft draft = do
     pure ({ tagList $= nub } draft)
 
 slugify : Nat -> String -> String
-slugify aid title =
+slugify id title =
     let base = joinBy "-" (words (pack (map clean (unpack (toLower title)))))
-    in (if isBlank base then "article" else base) ++ "-" ++ show aid
+    in (if isBlank base then "article" else base) ++ "-" ++ show id
   where
     clean : Char -> Char
     clean c = if isAlphaNum c && ord c < 128 then c else ' '
 
 checkOwner : (Context UserRow e, Exception Response e) => Nat -> App e ()
-checkOwner author = when (me.uid /= author) (throw forbidden)
+checkOwner authorId = when (me.id /= authorId) (throw forbidden)
 
-article : Context ArticleRow e => ArticleRow
-article = context ArticleRow
+findArticle : Handling e => String -> App e ArticleRow
+findArticle slug = do
+    db <- readDB
+    require (find ((== slug) . ArticleRow.slug) db.articles)
 
-comment : Context CommentRow e => CommentRow
-comment = context CommentRow
+findComment : Handling e => String -> Nat -> App e (ArticleRow, CommentRow)
+findComment slug id = do
+    article <- findArticle slug
+    comment <- require (find ((== id) . CommentRow.id) article.comments)
+    pure (article, comment)
 
-setFavorite : Has [Rendering, Context UserRow, Context ArticleRow] e => Bool -> App e Article
-setFavorite add = do
-    let updated = { favorites $= membership add me.uid } article
+setFavorite : SignedIn e => Bool -> String -> App e Article
+setFavorite add slug = do
+    article <- findArticle slug
+    let updated = { favorites $= membership add me.id } article
     saveArticle updated
     toArticle updated
 
-server : ServerSpec
-server = Server `{endpoints} `{UserRow} `{ConduitEffects}
-
-%runElab declareAPI server
-
+getHello : Context Request e => App e String
 getHello = pure ("Hello, Http! " ++ (context Request).path)
 
+postUsers : Handling e => Registration -> App e User
 postUsers (MkRegistration name email password) = do
     id <- nextId <$> readDB
     let user = MkUser (trim name) (toLower (trim email)) Nothing Nothing ("demo-" ++ show id)
     saveUser (MkUserRow id user [] (== password)) True
 
+postLogin : Handling e => Login -> App e User
 postLogin (MkLogin email password) = do
     db <- readDB
     case find (\u => u.user.email == toLower (trim email) && u.accepts password) db.users of
         Nothing => throw (problem 401 "email or password" "is invalid")
         Just u => pure u.user
 
+getUser : Context UserRow e => App e User
 getUser = pure me.user
 
+putUser : Has [Handling, Context UserRow] e => UserEdit -> App e User
 putUser (MkUserEdit name email password bio image) =
     saveUser
         ({ user->username := trim (fromMaybe me.user.username name)
@@ -104,39 +122,48 @@ putUser (MkUserEdit name email password bio image) =
          } me)
         False
 
-getProfilesByUsername = pure target.profile
+getProfilesByUsername : Rendering e => String -> App e Profile
+getProfilesByUsername name = toProfile <$> findUser name
 
+postFollow, deleteFollow : SignedIn e => String -> App e Profile
 postFollow = setFollowing True
 deleteFollow = setFollowing False
 
+getTags : ConduitEffects e => App e (List String)
 getTags = do
     db <- readDB
     pure (nub (concatMap (\a => a.content.tagList) db.articles))
 
+getArticles : Rendering e => Filters -> App e ArticlePage
 getArticles (MkFilters tag author fan limit offset) = do
     db <- readDB
     let matches = filter (\a => maybe True (\t => elem t a.content.tagList) tag &&
-                         maybe True (\name => map uid (byName db name) == Just a.author) author &&
-                         maybe True (\name => maybe False (\u => elem u.uid a.favorites) (byName db name)) fan)
+                         maybe True (\name => map UserRow.id (byName db name) == Just a.authorId) author &&
+                         maybe True (\name => maybe False (\u => elem u.id a.favorites) (byName db name)) fan)
                          db.articles
     page limit offset matches
 
+getFeed : SignedIn e => Pagination -> App e ArticlePage
 getFeed (MkPagination limit offset) = do
     db <- readDB
-    page limit offset (filter (\a => elem a.author me.follows) db.articles)
+    page limit offset (filter (\a => elem a.authorId me.follows) db.articles)
 
+publish : SignedIn e => Draft -> App e Article
 publish draft = do
     content <- validateDraft draft
     time <- now
     id <- nextId <$> readDB
-    let a = MkArticleRow id me.uid (slugify id content.title) content time time [] []
+    let a = MkArticleRow id me.id (slugify id content.title) content time time [] []
     insertArticle a
     toArticle a
 
-getArticlesBySlug = toArticle article
+getArticlesBySlug : Rendering e => String -> App e Article
+getArticlesBySlug slug = findArticle slug >>= toArticle
 
-putArticlesBySlug (MkArticleEdit title desc body tags) = do
-    checkOwner article.author
+putArticlesBySlug : SignedIn e => String -> ArticleEdit -> App e Article
+putArticlesBySlug slug (MkArticleEdit title desc body tags) = do
+    article <- findArticle slug
+    checkOwner article.authorId
     content <- validateDraft
         ({ title := fromMaybe article.content.title title
          , description := fromMaybe article.content.description desc
@@ -146,55 +173,67 @@ putArticlesBySlug (MkArticleEdit title desc body tags) = do
     time <- now
     let updated =
             { content := content
-            , slug := slugify article.aid content.title
+            , slug := slugify article.id content.title
             , updatedAt := time
             } article
     saveArticle updated
     toArticle updated
 
-deleteArticlesBySlug = do
-    checkOwner article.author
+deleteArticlesBySlug : Has [Handling, Context UserRow] e => String -> App e ()
+deleteArticlesBySlug slug = do
+    article <- findArticle slug
+    checkOwner article.authorId
     removeArticle article
 
+postFavorite, deleteFavorite : SignedIn e => String -> App e Article
 postFavorite = setFavorite True
 deleteFavorite = setFavorite False
 
-getComments = traverse toComment article.comments
+getComments : Rendering e => String -> App e (List Comment)
+getComments slug = do
+    article <- findArticle slug
+    traverse toComment article.comments
 
-getCommentsById = toComment comment
+getCommentsById : Rendering e => String -> Nat -> App e Comment
+getCommentsById slug id = do
+    (_, comment) <- findComment slug id
+    toComment comment
 
-postComments (MkMessage body) = do
+postComments : SignedIn e => String -> Message -> App e Comment
+postComments slug (MkMessage body) = do
+    article <- findArticle slug
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     id <- nextId <$> readDB
-    let c = MkCommentRow id me.uid body time time
+    let c = MkCommentRow id me.id body time time
     insertComment article c
     toComment c
 
-putCommentsById (MkMessage body) = do
-    checkOwner comment.author
+putCommentsById : SignedIn e => String -> Nat -> Message -> App e Comment
+putCommentsById slug id (MkMessage body) = do
+    (article, comment) <- findComment slug id
+    checkOwner comment.authorId
     when (isBlank body) $ throw (invalid "Comment cannot be blank")
     time <- now
     let updated =
             { body := body
             , updatedAt := time
             } comment
-    saveArticle ({ comments $= map (\x => if x.cid == comment.cid then updated else x) } article)
+    saveArticle ({ comments $= map (\x => if x.id == id then updated else x) } article)
     toComment updated
 
-deleteCommentsById = do
-    checkOwner comment.author
-    saveArticle ({ comments $= filter ((/= comment.cid) . cid) } article)
-
-%runElab exportAPI "dispatch" server
+deleteCommentsById : Has [Handling, Context UserRow] e => String -> Nat -> App e ()
+deleteCommentsById slug id = do
+    (article, comment) <- findComment slug id
+    checkOwner comment.authorId
+    saveArticle ({ comments $= filter ((/= id) . CommentRow.id) } article)
 
 export
 api : Has [Routing, ConduitEffects] e => Application e
-api = do
-    user <- authenticate
-    header (allowOrigin "*") $ dispatch user
+api = allowOriginAll $ %runElab bindAPI `{endpoints} {auth = Just `{authenticate}}
 
 main : IO ()
 main = do
     store <- newStore
-    devServer "Conduit" endpoints (newContext store api)
+    serial <- synchronized
+    devServer "Conduit" endpoints $ serial $ newContext store api

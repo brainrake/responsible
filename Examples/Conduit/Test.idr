@@ -1,0 +1,199 @@
+module Examples.Conduit.Test
+
+import Responsible
+import Tests.Support
+import Data.List
+import Data.String
+import Examples.Conduit.API
+import System
+
+%language ElabReflection
+
+%runElab deriveClient "Conduit" `{endpoints}
+
+success : Result a -> IO a
+success action = do
+    Right result <- action | Left err => die (show err)
+    pure result
+
+checkError : String -> Int -> Result a -> IO Bool
+checkError name expected action = do
+    Left (UnexpectedStatus r) <- action
+        | Left err => die (name ++ ": " ++ show err)
+        | Right _ => die (name ++ ": expected HTTP " ++ show expected ++ ", got success")
+    check name expected r.code
+
+value : FromJSON a => JSON -> List String -> IO a
+value json keys = do
+    let Right x = descend keys json | Left err => die ("Expected " ++ show keys ++ ": " ++ show err)
+    pure x
+  where
+    descend : FromJSON b => List String -> JSON -> Either DecodeError b
+    descend [] json = fromJSON json
+    descend (k :: ks) json = field k json >>= descend ks
+
+articleKeys : List String
+articleKeys = ["author", "body", "createdAt", "description", "favorited", "favoritesCount",
+               "slug", "tagList", "title", "updatedAt"]
+
+checkArticleWire : Client -> String -> IO Bool
+checkArticleWire client slug = do
+    r <- success (request client Get ("/api/articles/" ++ urlEncode slug))
+    let Right json = the (Either ClientError JSON) (expectJSON r) | Left err => die (show err)
+    article <- the (IO JSON) (value json ["article"])
+    let JObject props = article | _ => die "Expected article to be an object"
+    let withoutTags = JObject (filter ((/= "tagList") . fst) props)
+    let Left (At "tagList" _) = fromJSON {a = Article} withoutTags
+        | _ => die "Article responses must require tagList even though drafts default it"
+    profile <- the (IO JSON) (value article ["author"])
+    let JObject fields = profile | _ => die "Expected article.author to be an object"
+    let keys = sort (map fst fields)
+    check "wire: flat article and public author profile only"
+          (200, articleKeys, slug, the String "alice", False, ["bio", "following", "image", "username"])
+          (r.code, sort (map fst props), !(value article ["slug"]), !(value profile ["username"]),
+           !(value profile ["following"]), keys)
+
+checkDocs : Client -> IO ()
+checkDocs client = do
+    docs <- success (request client Get "/docs")
+    schema <- success (request client Get "/openapi.json")
+    let Right spec = the (Either ClientError JSON) (expectJSON schema) | Left err => die (show err)
+    articleProps <- the (IO JSON) (value spec ["paths", "/api/articles/{slug}", "get", "responses", "200",
+                                              "content", "application/json", "schema", "properties", "article"])
+    draftSchema <- the (IO JSON) (value spec ["paths", "/api/articles", "post", "requestBody", "content",
+                                             "application/json", "schema", "properties", "article"])
+    runTests
+        [ do r <- success (request client Get "/")
+             check "welcome links to docs" (200, True) (r.code, isInfixOf #"href="/docs""# r.body)
+        , check "Swagger UI" (200, Just "text/html; charset=utf-8") (docs.code, lookupHeader "Content-Type" docs.headers)
+        , check "Conduit uses an Authorization API key" (the String "apiKey")
+                !(value spec ["components", "securitySchemes", "Authorization", "type"])
+        , do [tag, _, _, limit, offset] <- the (IO (List JSON)) (value spec ["paths", "/api/articles", "get", "parameters"])
+                 | _ => die "Expected five query parameters"
+             check "OpenAPI query names, optionality and numeric defaults"
+                   (the String "tag", False, the String "limit", False, the Nat 20, the Nat 0)
+                   (!(value {a=String} tag ["name"]), !(value tag ["required"]),
+                    !(value {a=String} limit ["name"]), !(value limit ["required"]),
+                    !(value limit ["schema", "default"]), !(value offset ["schema", "default"]))
+        , do JObject follow <- the (IO JSON) (value spec ["paths", "/api/profiles/{username}/follow", "post"])
+                 | _ => die "Expected a follow operation"
+             check "bodyless POST omits OpenAPI requestBody" False (elem "requestBody" (map fst follow))
+        , check "OpenAPI respects the explicit operation name" (the String "publish")
+                !(value spec ["paths", "/api/articles", "post", "operationId"])
+        , check "OpenAPI requires all flat article fields" articleKeys (sort !(value articleProps ["required"]))
+        , check "OpenAPI required draft fields" (the (List String) ["title", "description", "body"])
+                !(value draftSchema ["required"])
+        , check "OpenAPI draft tag default" (the (List String) [])
+                !(value draftSchema ["properties", "tagList", "default"])
+        ]
+
+checkInputs : Client -> IO ()
+checkInputs client =
+    runTests
+        [ check "derived filters omit absent fields" "/api/articles?tag=a%2Bb&limit=5&offset=2"
+                (url (named endpoints "getArticles") (MkFilters (Just "a+b") Nothing Nothing 5 2))
+        , do let Right ([MkFilters tag author fan limit offset], []) =
+                    (query Filters).read [] (requestFromTarget Get "/api/articles?author=alice" [] "")
+                    | _ => die "Failed to decode article filters"
+             check "derived pagination defaults" (Nothing, Just "alice", Nothing, 20, 0) (tag, author, fan, limit, offset)
+        , do r <- success (request client Get "/api/articles?limit=oops")
+             check "invalid limit is not a default" 400 r.code
+        , do r <- success (request client Get "/api/articles?tag=a&tag=b")
+             check "repeated optional query field" 400 r.code
+        , do let Right draft = the (Either DecodeError Draft) (decodeJSON #"{"article":{"title":"A","description":"B","body":"C"}}"#)
+                 | Left err => die (show err)
+             check "missing tagList defaults to empty" [] draft.tagList
+        , do let Left err = the (Either DecodeError Draft) (decodeJSON #"{"article":{"title":"A","description":"B","body":"C","tagList":[42]}}"#)
+                 | Right _ => die "Invalid tag was accepted"
+             check "derived errors retain the nested field and index" "article: tagList: 0: Expected string" (show err)
+        , check "patch omission and explicit null on the wire" #"{"user":{"bio":null}}"#
+                (show (toJSON (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing)))
+        , do r <- success (request client Get "/api/articles/missing/comments/invalid")
+             check "decode all keys before loading the article" 400 r.code
+        ]
+
+checkAccounts : ConduitClient -> ConduitClient -> User -> IO ()
+checkAccounts guest author alice =
+    runTests
+        [ do r <- success (guest.postLogin (MkLogin alice.email "demo"))
+             check "login" alice.token r.token
+        , checkError "current user requires sign-in" 401 guest.getUser
+        , do _ <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just (Just "hi")) Nothing))
+             r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing Nothing (Just (Just "avatar"))))
+             check "omitted field survives edit" (Just "hi", Just "avatar") (r.bio, r.image)
+        , do r <- success (author.putUser (MkUserEdit Nothing Nothing Nothing (Just Nothing) Nothing))
+             check "explicit null clears bio" Nothing r.bio
+        ]
+
+checkProfiles : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
+checkProfiles guest author reader slug =
+    runTests
+        [ checkError "cannot follow yourself" 422 (author.postFollow "alice")
+        , do _ <- success (reader.postFollow "alice")
+             publicView <- success (guest.getProfilesByUsername "alice")
+             readerView <- success (reader.getProfilesByUsername "alice")
+             check "profile reflects the viewer" (False, True) (publicView.following, readerView.following)
+        , do r <- success (reader.getFeed (MkPagination 20 0))
+             check "feed includes followed author" [slug] (map Article.slug r.articles)
+        , do p <- success (reader.deleteFollow "alice")
+             check "unfollow returns the updated profile" False p.following
+        ]
+
+checkArticles : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
+checkArticles guest author reader slug =
+    runTests
+        [ checkError "authenticate before loading a missing article" 401 (guest.deleteArticlesBySlug "missing")
+        , do _ <- success (reader.postFavorite slug)
+             r <- success (reader.postFavorite slug)
+             check "favorites are idempotent" (True, 1) (r.favorited, r.favoritesCount)
+        , do r <- success (guest.getArticles (MkFilters (Just "idris") (Just "alice") (Just "bob") 0 0))
+             check "filtered count precedes pagination" (1, 0) (r.articlesCount, length r.articles)
+        , checkError "only author can update article" 403
+                     (reader.putArticlesBySlug slug (MkArticleEdit Nothing Nothing (Just "changed") Nothing))
+        , checkError "reject blank tag on edit" 422
+                (author.putArticlesBySlug slug (MkArticleEdit Nothing Nothing Nothing (Just [" "])))
+        , do _ <- success (author.putArticlesBySlug slug (MkArticleEdit Nothing Nothing (Just "édité") (Just ["api", "api"])))
+             r <- success (guest.getArticlesBySlug slug)
+             check "edit preserves omitted fields and deduplicates tags"
+                   ("Hello Idris", "Intro", "édité", ["api"]) (r.title, r.description, r.body, r.tagList)
+        ]
+
+checkComments : ConduitClient -> ConduitClient -> ConduitClient -> String -> IO ()
+checkComments guest author reader slug = do
+    comment <- success (reader.postComments slug (MkMessage "Nice"))
+    let commentId = comment.id
+    runTests
+        [ do cs <- success (guest.getComments slug)
+             check "comments include the reader's comment" [(commentId, "Nice", "bob")]
+                   (map (\c => (c.id, c.body, c.author.username)) cs)
+        , do other <- success (author.publish (MkDraft "Other" "Intro" "Body" []))
+             checkError "comment lookup is scoped to its article" 404 (guest.getCommentsById other.slug commentId)
+        , checkError "comment belongs to its own author" 403 (author.deleteCommentsById slug commentId)
+        , do let edit = reader.putCommentsById slug commentId
+             r <- success (edit (MkMessage "updated"))
+             check "edit typed comment ID" (commentId, "updated") (r.id, r.body)
+        , do success (reader.deleteCommentsById slug commentId)
+             checkError "delete comment" 404 (guest.getCommentsById slug commentId)
+        ]
+
+main : IO ()
+main = do
+    [_, port] <- getArgs | _ => die "Usage: conduit-tests PORT"
+    let Just addr = networkAddressFromString ("127.0.0.1:" ++ port) | Nothing => die "Invalid port"
+    let client = http addr
+    checkDocs client
+    checkInputs client
+    let guest = connectConduit client
+    alice <- success (guest.postUsers (MkRegistration "alice" "a@example.test" "demo"))
+    let Just author = connectConduitAs ("Token " ++ alice.token) client | Nothing => die "Invalid author token"
+    bob <- success (guest.postUsers (MkRegistration "bob" "b@example.test" "demo"))
+    let Just reader = connectConduitAs ("Token " ++ bob.token) client | Nothing => die "Invalid reader token"
+    article <- success (author.publish (MkDraft "Hello Idris" "Intro" "First" ["idris", "idris"]))
+    let slug = article.slug
+    runTests [checkArticleWire client slug]
+    checkAccounts guest author alice
+    checkProfiles guest author reader slug
+    checkArticles guest author reader slug
+    checkComments guest author reader slug
+    success (author.deleteArticlesBySlug slug)
+    runTests [checkError "delete article" 404 (guest.getArticlesBySlug slug)]
